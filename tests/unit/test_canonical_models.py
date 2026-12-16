@@ -3,7 +3,9 @@
 import pytest
 from pydantic import ValidationError
 
-from micro_eval.models.configuration import AgentSpec, ConfigurationSpec, Guardrails, JudgeConfig
+from micro_eval.models.configuration import (
+    AgentSpec, ConfigurationSpec, Guardrails, JudgeConfig, SubjectKind, SubjectSpec,
+)
 from micro_eval.models.evaluation import EvaluationResult
 from micro_eval.models.run import CellResult, CellStatus
 from micro_eval.models.task import ExpectationSpec, TaskSpec
@@ -144,3 +146,64 @@ def test_cell_result_conversational_fields_roundtrip():
     restored = CellResult.model_validate(data)
     assert restored.conversation_turns == 5
     assert restored.conversation_ref == "c1::conversation::abc123"
+
+
+# ---------------------------------------------------------------------------
+# SubjectSpec literal validation (GRO-1062)
+# ---------------------------------------------------------------------------
+
+class TestSubjectSpec:
+    def test_accepts_minimal_skill(self):
+        spec = SubjectSpec(kind="skill", path="skills/foo")
+        assert spec.root == "project"
+        assert spec.version is None
+        assert spec.display() == "project:skills/foo"
+
+    def test_schema_accepts_all_three_kinds(self):
+        for kind in SubjectKind:
+            assert SubjectSpec(kind=kind, path="skills/foo").kind is kind
+
+    @pytest.mark.parametrize(
+        "path",
+        ["/abs", "../up", "a/../b", "a//b", "skills/.git", "skills/.micro-eval/x",
+         "C:\\x", "a\\b", ""],
+    )
+    def test_rejects_unsafe_paths(self, path):
+        with pytest.raises(ValidationError, match="subject.path"):
+            SubjectSpec(kind="skill", path=path)
+
+    def test_rejects_control_characters_in_path(self):
+        with pytest.raises(ValidationError, match="subject.path"):
+            SubjectSpec(kind="skill", path="skills/foo\x01bar")
+
+    def test_rejects_path_over_1024_chars(self):
+        with pytest.raises(ValidationError, match="subject.path"):
+            SubjectSpec(kind="skill", path="/".join(["a" * 200] * 6))
+
+    @pytest.mark.parametrize(
+        "root", ["Project", "1abc", "a_b", "a" * 33, "-abc"],
+    )
+    def test_rejects_invalid_root_alias(self, root):
+        with pytest.raises(ValidationError, match="subject.root"):
+            SubjectSpec(kind="skill", root=root, path="skills/foo")
+
+    def test_rejects_non_string_version(self):
+        with pytest.raises(ValidationError, match="quote numeric versions"):
+            SubjectSpec(kind="skill", path="skills/foo", version=1.2)
+
+    def test_path_length_counts_unicode_code_points(self):
+        # Review finding 6: Python counts len() code points; the TS mirror
+        # counts code points too, so non-BMP paths agree across languages.
+        emoji = "\U0001F600"
+        assert SubjectSpec(kind="skill", path=f"skills/{emoji * 513}")  # 520 code points
+        with pytest.raises(ValidationError, match="subject.path"):
+            SubjectSpec(kind="skill", path=f"skills/{emoji * 1025}")
+
+    def test_configuration_subject_roundtrip(self):
+        spec = SubjectSpec(kind="skill", path="skills/foo", version="1.0")
+        configuration = ConfigurationSpec(
+            id="a", name="a", agent=AgentSpec(name="x", command=["cat"]), subject=spec,
+        )
+        dumped = configuration.model_dump(mode="json")
+        assert dumped["subject"]["kind"] == "skill"
+        assert ConfigurationSpec.model_validate(dumped).subject == spec

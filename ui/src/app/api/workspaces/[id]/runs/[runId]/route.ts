@@ -35,6 +35,12 @@ export async function GET(_request: Request, context: RouteContext) {
     const raw = JSON.parse(fs.readFileSync(runJsonPath, "utf-8"));
     const run = RunSchema.parse(raw);
 
+    // run.json embeds the committed decision; the sibling decision.json is a
+    // rebuildable projection and only serves old runs without an embedded
+    // decision (plan 3.12.5).
+    if (run.decision !== null) {
+      return NextResponse.json(run);
+    }
     const decisionPath = resolveInsideRunDir(runDir, "decision.json");
     if (decisionPath && fs.existsSync(decisionPath)) {
       const decision = DecisionReportSchema.parse(

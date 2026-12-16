@@ -8,14 +8,16 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from micro_eval.engine.adapter import Redactor
+from micro_eval.engine.change_manifest import WorkspaceChangesResult
 from micro_eval.engine.command import resolve_command_argv
 from micro_eval.engine.process_runner import run_process
 from micro_eval.engine.providers.base import ExecutionRequest
+from micro_eval.evaluation.file_scope_checks import evaluate_file_scope_expectation
 from micro_eval.models.artifact import EvidenceItem
 from micro_eval.models.evaluation import EvaluationResult
 from micro_eval.models.ids import compact_timestamp, rubric_digest, sha256_text
 from micro_eval.models.run import AdapterResult, RunCell
-from micro_eval.models.task import ExpectationSpec
+from micro_eval.models.task import FILE_SCOPE_EXPECTATION_TYPES, ExpectationSpec
 
 if TYPE_CHECKING:
     from micro_eval.engine.execution import ExecutionContext
@@ -31,6 +33,7 @@ async def validate_cell(
     workspace_dir: Path | None = None,
     execution_context: ExecutionContext | None = None,
     execution_available: bool = True,
+    workspace_changes: WorkspaceChangesResult | None = None,
 ) -> tuple[EvaluationResult, list[EvidenceItem]]:
     """Validate one cell with deterministic expectations.
 
@@ -45,6 +48,10 @@ async def validate_cell(
     output path and Python executable.
     If workspace preparation failed or cleanup already ran, callers set
     ``execution_available=False`` to retain only pure exit/text checks.
+    ``file_scope`` / ``file_changed`` / ``change_limit`` judge only the
+    engine-collected ``workspace_changes`` (never the live workspace), so they
+    still run after an agent timeout; a missing or unavailable change list
+    fails the expectation rather than passing it.
     """
     redactor = redactor or Redactor({})
     checks: list[tuple[bool, str]] = []
@@ -60,10 +67,16 @@ async def validate_cell(
         checks.append((adapter_result.status.value == "pass", "agent exited successfully"))
 
     for index, expectation in enumerate(expectations):
-        ok, summary = await _evaluate_expectation(
-            expectation, adapter_result, exec_dir, cell_dir, redactor, execution_context,
-            execution_available,
-        )
+        extra_metadata: dict[str, str | int | float | bool | None] = {}
+        if expectation.type in FILE_SCOPE_EXPECTATION_TYPES:
+            ok, summary, extra_metadata = evaluate_file_scope_expectation(
+                expectation, workspace_changes, redactor
+            )
+        else:
+            ok, summary = await _evaluate_expectation(
+                expectation, adapter_result, exec_dir, cell_dir, redactor, execution_context,
+                execution_available,
+            )
         checks.append((ok, summary))
         evidence.append(
             EvidenceItem(
@@ -73,7 +86,7 @@ async def validate_cell(
                 status="passed" if ok else "failed",
                 severity="info" if ok else "warning",
                 summary=redactor.redact(summary)[:500],
-                metadata={"passed": ok, "expectation_type": expectation.type},
+                metadata={"passed": ok, "expectation_type": expectation.type, **extra_metadata},
             )
         )
 

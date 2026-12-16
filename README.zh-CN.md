@@ -4,14 +4,16 @@
 
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
-[![Version: 0.5.1](https://img.shields.io/badge/version-0.5.1-6f42c1)](VERSION)
+[![Version: 0.6.0](https://img.shields.io/badge/version-0.6.0-6f42c1)](VERSION)
 [![Local-first](https://img.shields.io/badge/evaluation-local--first-2ea44f)](docs/engineering/security-guidelines.md)
 
-当前版本：`0.5.1`
+当前版本：`0.6.0`
 
 **一个本地优先的 Agent / Skill 评测助手，帮助小型 AI 团队用证据而不是体感做对比。**
 
 `micro-eval` 把“candidate 感觉更强”转化为可复现对比：同一批任务、同一起点、同一证据链，并基于受保护的决策逻辑判断 baseline / candidate 在哪些 cell 上更强、更弱、样本不足、不可比或需要人工判断。
+
+**0.6.0** 让每个对比列由组件拼成（harness、模型、subject、参数、环境），可在浏览器表单或 `eval.yaml` 中配置。决策会指出两列之间哪个维度不同；未声明时，多个维度同时不同则拒绝下结论。Claude Code、Codex 与自定义程序都可以按列挂载 skill、prompt 或指令文件；Claude Code 成本会附带覆盖率报告，预算用尽后停止调度；评审者可以给失败打标签，跨 run 漂移会指出变化的维度。旧项目仍可原样打开、运行和保存。
 
 **0.5.1** 修复 Linux Bubblewrap 启动 uv-managed Python 虚拟环境时的路径兼容问题，保留现有写入限制与网络策略。
 
@@ -80,7 +82,7 @@ micro-eval ui --port 3000
 
 在 Web UI 中按以下路径查看：Run List → Decision Summary → Result Matrix → Cell Evidence → Review Page → Artifact / Trace Viewer → Human Evaluation → Decision/Caveats。
 
-使用共享 Team Server 时，从源码 checkout 运行 `uv run micro-eval serve`。选择入门模板、创建 workspace，在浏览器中配置 agent 和任务，再预览并入队运行。`serve` 会在交互式终端自动打开浏览器，可用 `--no-open` 关闭此行为。Team Server 没有身份认证，仅适用于可信内网。
+使用共享 Team Server 时，从源码 checkout 运行 `uv run micro-eval serve --data-root /path/to/shared-eval-data --host 0.0.0.0`——`--data-root` 指定项目和结果的存放位置（它位于 home 目录下时，两个比较列还会读到同一份用户级 `~/.claude/CLAUDE.md`，见[快速比较指南](https://xiaozhenliu.github.io/micro-eval/zh/guide/quick-compare)），并绑定 `0.0.0.0` 让团队成员可以访问（个人自用请改用 `--host 127.0.0.1`；服务器没有身份认证，共享网卡只应暴露在可信内网）。首页就是快速比较表单：为两侧各选一个 skill（或"不挂"）、写一个 prompt、按 Run，跑完先盲投再看身份。更复杂的比较可以选入门模板、创建 workspace、在浏览器中配置 agent 和任务后预览入队，也可以通过 "Edit as full project" 继续编辑快速比较生成的项目。`serve` 会在交互式终端自动打开浏览器，可用 `--no-open` 关闭此行为。Team Server 没有身份认证，仅适用于可信内网。
 
 ### Ready-to-run example
 
@@ -324,7 +326,7 @@ title: micro-eval 中文 README
 doc_type: tutorial
 status: active
 created_at: 2026-06-03T15:56+08:00
-updated_at: 2026-09-28T18:53+08:00
+updated_at: 2026-12-16T12:00+08:00
 owner: micro-eval maintainers
 source_of_truth: false
 tags:

@@ -6,7 +6,7 @@ authoritative: docs/engineering/README.md
 doc_type: reference
 status: active
 created_at: 2026-06-02T18:00+08:00
-updated_at: 2026-09-27T16:00+08:00
+updated_at: 2026-09-29T13:01+08:00
 owner: micro-eval maintainers
 source_of_truth: false
 tags:
@@ -30,18 +30,19 @@ related:
 
 | 问题 | 权威来源 | 本目录是否可重定义 |
 |---|---|---|
-| 产品为什么存在、解决什么业务问题 | `micro-eval-brd.md` | 否 |
-| 长期模块、架构不变量、Stable ID、证据模型 | `docs/superpowers/specs/2026-06-02-unicorn-design.md` Part I | 否 |
-| 当前启用哪些能力、哪些不做、迁移分期 | `docs/superpowers/specs/2026-06-02-unicorn-design.md` §9–§10（历史 MVP Profile 见 `docs/_archive/2026-06-02-mvp-profile.md`） | 否 |
-| micro-eval 自身代码如何测试 | `docs/superpowers/specs/2026-06-02-test-architecture.md` | 否 |
+| 初始商业假设与理由（历史背景） | `micro-eval-brd.md`；当前选择以 PRD 为准 | 否 |
+| 用户、需求、产品边界与批准记录 | 根目录 `micro-eval-prd.md`（开发私有） | 否 |
+| 长期模块、架构不变量、Stable ID、证据模型 | `docs/superpowers/specs/architecture.md` Part I | 否 |
+| 技术实现背景与历史 MVP 投影 | `docs/superpowers/specs/architecture.md` §9–§10；已发布能力须查 CHANGELOG / 发布证据 | 否 |
+| micro-eval 自身代码如何测试 | `docs/superpowers/specs/testing.md` | 否 |
 | 代码如何组织、实现时如何取舍、技术栈约束 | `docs/engineering/*` | 是 |
 
 冲突处理：
 
 1. 用户当前明确指令优先。
 2. `AGENTS.md` 的仓库规则优先于工程规范。
-3. Unicorn Part I 优先于 MVP Profile。
-4. MVP Profile 优先于 implementation plan。
+3. PRD 管产品需求，当前规格管技术契约；存在冲突时先明确决策并同步受影响的事实源，再实施。
+4. 归档 MVP Profile 和实施计划不能重定义当前需求与契约；Linear 管实施范围与状态。
 5. 工程规范优先于临时实现偏好。
 
 ## 何时读取哪个文件

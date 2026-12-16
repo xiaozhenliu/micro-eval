@@ -71,6 +71,25 @@ guardrails:
 对于 CPU 密集型 agent 工作负载，将 `max_concurrency` 设置为可用核心数。对于 API 密集型 agent（LLM 调用），较高的值（8–16）是安全的。注意内存——每个单元格可能克隆一个 git worktree 并生成一个子进程。
 :::
 
+## 成本预算
+
+设置 `evaluation.budget.budget_usd` 来限制单次运行的成本：
+
+```yaml
+evaluation:
+  budget:
+    budget_usd: 5.0    # 大于 0 的有限数；null 表示不限制
+```
+
+每个 cell 调度前，micro-eval 会把已完成 cell 的已知成本相加。合计达到 `budget_usd` 后，不再调度新 cell。已经在运行的 cell 会继续跑完：中途终止 agent 会浪费已消耗的用量，还得不到完整结果。因此预算不是硬上限，最多会再超出约 `max_concurrency − 1` 个 cell 的成本。
+
+- run 以状态 `partial` 和 `stop_reason: budget_exceeded` 结束，已完成的 cell 结果保留。如果达到预算的恰好是最后一个 cell，就没有未执行的 cell，run 为 `completed`。如果同时取消了 run，以 `cancelled` 为准。
+- 结论为 `inconclusive`，caveat 列出未执行的 cell（见[决策](/zh/guide/decision#caveat-与置信度)）。
+- 只有已知成本的 cell 计入。成本来自 harness 自己的上报（`claude-code` 列）或 Langfuse；两者都没有的 cell 按 0 计。结论里会写明有几个已执行 cell 成本未知。
+- LLM judge 的成本不计入。
+- 设了预算但没有任何列有成本来源（没有 harness 自报成本，也没配置 Langfuse）时，`validate` 和 `run` 会警告。run 照常进行，预算不会让它停下。
+- 快速比较不设预算。
+
 ## 单元格生命周期
 
 每个单元格经历相同的生命周期。任意步骤的失败都会被记录并跳过该单元格的后续步骤——但不影响其他单元格。

@@ -4,6 +4,10 @@ Thin typer wrapper around micro_eval.config.editor. All commands take
 `--project <dir>` (the eval project root; in server mode this is the
 workspace directory) and never invoke a shell or another subprocess.
 
+``config preview`` is the one read-only command: it takes a draft on stdin,
+writes nothing, and uses a second exit code for "the draft has errors"
+(see PREVIEW_DRAFT_ERRORS_EXIT_CODE).
+
 Error contract (consumed by ui/src/lib/project-api.ts): on failure a single
 JSON object is printed to stderr, ``{"error": "<message>", "kind": <kind>}``,
 and the exit code is 1. ``kind`` is ``validation`` (bad input, maps to 400),
@@ -34,6 +38,7 @@ from micro_eval.config.editor import (
     remove_configuration,
     remove_task,
     resolve_project_dir,
+    set_defaults_environment,
     set_raw_config,
     set_task,
     show_raw_config,
@@ -148,6 +153,20 @@ def config_set_configuration(
     _print_draft(project_dir)
 
 
+@config_app.command(name="set-defaults-environment")
+def config_set_defaults_environment(
+    project: str = PROJECT_OPTION, member: str | None = MEMBER_OPTION, active_only: bool = ACTIVE_ONLY_OPTION
+) -> None:
+    """Set or remove defaults.environment ({"environment": object|null} on stdin); nothing else in eval.yaml changes."""
+    project_dir = _resolve_project_or_exit(project)
+    payload = _read_stdin_json()
+    if set(payload) != {"environment"} or not (payload["environment"] is None or isinstance(payload["environment"], dict)):
+        _fail('stdin must be {"environment": object or null}', VALIDATION)
+    with _active_workspace(project_dir, active_only):
+        _guarded(lambda: set_defaults_environment(project_dir, payload["environment"], member=member))
+    _print_draft(project_dir)
+
+
 @config_app.command(name="remove-configuration")
 def config_remove_configuration(
     project: str = PROJECT_OPTION,
@@ -211,3 +230,116 @@ def config_set_raw(
     with _active_workspace(project_dir, active_only):
         _guarded(lambda: set_raw_config(project_dir, content, member=member))
     typer.echo(json.dumps({"saved": True}))
+
+
+# Exit codes of ``config preview``. 0: the draft is valid. 3: the draft was
+# previewed but has errors (the result JSON, with ``errors``, is on stdout).
+# 1: the preview itself failed (bad stdin, bad project, internal error) and
+# the JSON error contract above is on stderr. 2 stays Click's usage error, so
+# "draft has errors" never collides with a mistyped invocation.
+PREVIEW_DRAFT_ERRORS_EXIT_CODE = 3
+MAX_PREVIEW_BYTES = 1024 * 1024
+
+
+@config_app.command(name="preview")
+def config_preview(
+    project: str = PROJECT_OPTION,
+    data_root: Path | None = typer.Option(
+        None,
+        "--data-root",
+        help="Team Server data root: strict workspace paths and the server's registered subject roots.",
+    ),
+    subject_root: list[str] | None = typer.Option(
+        None,
+        "--subject-root",
+        help="Subject root as ALIAS=PATH (repeatable, not with --data-root). Replaces the default user-level roots.",
+    ),
+    column: bool = typer.Option(
+        False,
+        "--column",
+        help='Column mode: stdin is {"editing_id": str|null, "configuration": object}; the stored eval.yaml '
+        "with that one column replaced (or appended) is previewed.",
+    ),
+) -> None:
+    """Preview a configuration draft (eval.yaml as JSON on stdin) without saving it.
+
+    Prints one JSON object: valid, errors (path + message), warnings,
+    baseline_id and one entry per column with its derived argv and the
+    dimensions that differ from the baseline column. Task files and subject
+    roots resolve against --project like `micro-eval validate`.
+
+    Exit codes: 0 valid draft; 3 draft has errors (result JSON on stdout);
+    1 the preview itself failed (JSON error on stderr).
+
+    With --column the result also carries edited_index and configuration_ids.
+    """
+    project_dir = _resolve_project_or_exit(project)
+    if data_root is not None and subject_root:
+        _fail("--subject-root cannot be combined with --data-root", VALIDATION)
+    # Bytes, so the cap is in bytes and invalid UTF-8 is a usage error, not a crash.
+    data = sys.stdin.buffer.read(MAX_PREVIEW_BYTES + 1)
+    if len(data) > MAX_PREVIEW_BYTES:
+        _fail("draft too large (max 1 MiB)", VALIDATION)
+    try:
+        draft = json.loads(data.decode("utf-8"))
+    except UnicodeDecodeError:
+        _fail("stdin must be UTF-8 encoded JSON", VALIDATION)
+    except json.JSONDecodeError:
+        _fail("stdin must contain a single JSON object", VALIDATION)
+    if not isinstance(draft, dict):
+        _fail("stdin JSON must be an object", VALIDATION)
+    if column:
+        editing_id = draft.get("editing_id")
+        if (
+            "editing_id" not in draft
+            or not set(draft) <= {"editing_id", "configuration", "defaults_environment"}
+            or not (editing_id is None or isinstance(editing_id, str))
+        ):
+            _fail(
+                'column mode needs {"editing_id": string or null, "configuration"?: object, '
+                '"defaults_environment"?: object or null}',
+                VALIDATION,
+            )
+        if "configuration" in draft and not isinstance(draft["configuration"], dict):
+            _fail("configuration must be an object", VALIDATION)
+        defaults_environment = draft.get("defaults_environment")
+        if defaults_environment is not None and not isinstance(defaults_environment, dict):
+            _fail("defaults_environment must be an object or null", VALIDATION)
+
+    from micro_eval.config.preview import preview_column_edit, preview_draft
+    from micro_eval.engine.subjects import build_subject_roots
+
+    result: dict[str, Any] = {}
+
+    def build() -> None:
+        roots = None
+        if data_root is not None:
+            from micro_eval.server.subject_roots import ServerSubjectRootsError, server_subject_roots
+
+            try:
+                roots = server_subject_roots(data_root.expanduser(), project_dir)
+            except ServerSubjectRootsError as exc:
+                raise ConfigEditError(str(exc), kind=INTERNAL) from exc
+        elif subject_root:
+            try:
+                roots = build_subject_roots(project_dir, subject_root)
+            except ValueError as exc:
+                raise ConfigEditError(str(exc), kind=VALIDATION) from exc
+        strict = data_root is not None
+        if column:
+            # An absent defaults_environment keeps the stored one; null removes it.
+            extra = {"defaults_environment": draft["defaults_environment"]} if "defaults_environment" in draft else {}
+            result.update(
+                preview_column_edit(
+                    project_dir, draft["editing_id"], draft.get("configuration"), strict_paths=strict,
+                    subject_roots=roots, **extra,
+                )
+            )
+        else:
+            result.update(preview_draft(draft, project_dir, strict_paths=strict, subject_roots=roots))
+
+    _guarded(build)
+    # The result never holds a non-finite number; allow_nan=False keeps it so.
+    typer.echo(json.dumps(result, indent=2, allow_nan=False))
+    if not result["valid"]:
+        raise typer.Exit(PREVIEW_DRAFT_ERRORS_EXIT_CODE)

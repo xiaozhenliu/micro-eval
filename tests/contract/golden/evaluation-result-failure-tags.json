@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "evaluation_id": "cell-b1::human::tagsggg",
+  "cell_id": "cell-b1",
+  "evaluator_type": "human",
+  "evaluator": "fixture-member",
+  "pass_fail": "fail",
+  "score": 0.0,
+  "scores": {},
+  "evaluator_meta": null,
+  "rubric_hash": null,
+  "comment": "wrong output format",
+  "evidence_refs": [
+    "cell-b1::evidence::human-tagsggg"
+  ],
+  "failure_tags": [
+    "wrong-format",
+    "missing_section"
+  ],
+  "created_at": "20260612T000000Z"
+}

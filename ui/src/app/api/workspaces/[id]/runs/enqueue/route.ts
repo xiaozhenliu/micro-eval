@@ -12,6 +12,9 @@ interface RouteContext {
 /** `replay_canonical.digest` is a SHA-256 hex string. */
 const PLAN_DIGEST_RE = /^[a-f0-9]{64}$/;
 
+/** The only body field the enqueue route accepts. */
+const ALLOWED_BODY_KEYS: ReadonlySet<string> = new Set(["expected_plan_digest"]);
+
 
 export async function POST(request: Request, context: RouteContext) {
   if (!isServerMode()) return NextResponse.json({ error: "not found" }, { status: 404 });
@@ -38,8 +41,19 @@ export async function POST(request: Request, context: RouteContext) {
   let expectedDigest: string | null = null;
   try {
     const body: unknown = await request.json();
-    if (body !== null && typeof body === "object" && Object.prototype.hasOwnProperty.call(body, "config_overrides")) {
-      return NextResponse.json({ error: "config_overrides is not supported" }, { status: 400 });
+    if (body === null || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ error: "request body must be a JSON object" }, { status: 400 });
+    }
+    // Strict body: any key other than the supported ones (including the
+    // legacy `config_overrides` / `overrides` aliases) is refused so a client
+    // never believes an override took effect. Values are never echoed back.
+    const unknownKeys = Object.keys(body).filter((key) => !ALLOWED_BODY_KEYS.has(key));
+    if (unknownKeys.length > 0) {
+      const named = unknownKeys.filter((key) => /^[A-Za-z0-9_.-]{1,64}$/.test(key)).slice(0, 5);
+      return NextResponse.json(
+        { error: "unsupported request field(s); only expected_plan_digest is accepted", fields: named },
+        { status: 400 },
+      );
     }
     const candidate = (body as { expected_plan_digest?: unknown } | null)?.expected_plan_digest;
     if (candidate !== undefined && candidate !== null) {

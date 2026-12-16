@@ -28,6 +28,7 @@ The top-level record written when a run completes. It captures the full configur
 | `status` | `"planned" \| "running" \| "completed" \| "failed" \| "partial" \| "cancelled"` | Lifecycle status. `partial` has fewer results than planned cells; `cancelled` retains completed cell results after a stop request. |
 | `created_at` | `string` | ISO-8601 UTC timestamp. |
 | `completed_at` | `string \| null` | Set when the run finishes or fails. |
+| `stop_reason` | `"budget_exceeded" \| null` | Set when scheduling stopped because the known cost reached `evaluation.budget.budget_usd` and cells were left unrun (status stays `partial`); `null` for every other run, including runs written before this field existed. |
 | `failure_reason` | `string \| null` | Human-readable explanation when a run fails or crashes; `null` on success. |
 | `output_dir` | `string` | Absolute path to `.micro-eval/runs/<run-id>/`. |
 | `config_hash` | `string` | SHA-256 of the canonical eval.yaml used. |
@@ -101,7 +102,7 @@ A single cell is one `(task, configuration, repetition)` execution. CellResult h
 | `stderr_summary` | `string \| null` | First 500 chars of stderr. |
 | `exit_code` | `integer \| null` | Process exit code. |
 | `latency_s` | `float` | Wall-clock execution time in seconds. |
-| `failure_mode` | `string \| null` | Categorised failure label when `status != "pass"`. |
+| `failure_mode` | `string \| null` | Categorised failure label when `status != "pass"`. `"setup_failed"` means the task setup failed in this column's own environment; it is not an agent failure and is shown apart from agent failures. |
 | `stdout_truncated` | `boolean` | Whether stdout was truncated to summary. |
 | `stderr_truncated` | `boolean` | Whether stderr was truncated to summary. |
 | `output_truncated` | `boolean` | Whether agent output was truncated. |
@@ -170,6 +171,7 @@ The final verdict computed after all cells complete. It aggregates per-configura
 | `comparison` | `ComparisonResult \| null` | Single baseline/candidate comparison with task-level rates, deltas, directions, and audit references. |
 | `timestamp` | `string` | ISO-8601 UTC timestamp when the report was generated. |
 | `recommended_action` | `string \| null` | Optional free-text recommendation. |
+| `comparability` | `Comparability \| null` | Which configuration dimensions differ between baseline and candidate: `{status: "comparable" \| "not_comparable" \| "legacy", differing_dimensions: string[], tested_dimensions: string[] \| null}`. `null` on reports written before the field existed. See [Decision](/guide/decision#which-dimensions-differ). |
 
 **DecisionStatus values:**
 
@@ -229,7 +231,7 @@ Aggregated statistics for one configuration across all tasks and repetitions in 
 | `pass_hat_k` | `Record<int, float> \| null` | Pass^k: estimated probability that all k attempts pass. |
 | `mean_latency_ms` | `float \| null` | Mean wall-clock time across all recorded cells, in ms. |
 | `median_latency_ms` | `float \| null` | Median wall-clock time, in ms. |
-| `total_cost` | `CostMetric` | Summed cost across all cells in this configuration. |
+| `total_cost` | `CostMetric` | Summed cost of the cells that have a cost, with coverage (`covered_cells` / `total_cells`). When coverage is incomplete the sum is a lower bound. |
 | `denominator_policy` | `"include_failed" \| "exclude_failed"` | Which cells contribute to `pass_rate`. |
 | `caveats` | `string[]` | e.g. `["2 cells timed out"]`. |
 
@@ -245,7 +247,9 @@ Aggregated statistics for one configuration across all tasks and repetitions in 
   "total_cost": {
     "amount": 0.142,
     "currency": "USD",
-    "source": "langfuse"
+    "source": "langfuse_cost",
+    "covered_cells": 9,
+    "total_cells": 9
   },
   "denominator_policy": "exclude_failed",
   "caveats": []
@@ -271,7 +275,12 @@ One evaluation pass over a single cell. Multiple evaluators may run per cell (de
 | `rubric_hash` | `string \| null` | SHA-256 of the rubric used for LLM judge or human. |
 | `comment` | `string \| null` | Free-text reasoning from the evaluator. |
 | `evidence_refs` | `string[]` | IDs of `EvidenceItem` entries supporting this evaluation. |
+| `failure_tags` | `string[]` | Failure tags a reviewer attached to the cell. Only `human` results may carry tags; the field is omitted from `run.json` when empty, and older records without it read back as `[]`. Each tag matches `^[a-z0-9][a-z0-9_-]{0,39}$`, at most 10 per result, de-duplicated in input order. Not the same as `failure_mode` (the engine's machine-written failure reason). |
 | `created_at` | `string` | ISO-8601 UTC timestamp. |
+
+::: tip Failure tags
+The run page counts tags per column: for each cell only the **last** human result counts, and the denominator is the number of cells in that column that have a human result. The counts are display only and never change the verdict, confidence, or caveats.
+:::
 
 ::: tip Evaluation pipeline
 micro-eval runs evaluators in order: **deterministic validator → LLM judge → human annotation**. Each stage is optional. A cell with a failing deterministic check does not proceed to the LLM judge unless you explicitly configure it.
@@ -364,7 +373,8 @@ A link to an external Langfuse trace. Traces are optional — they are only writ
 | `trace_id` | `string` | Langfuse trace ID (or local UUID if Langfuse is unavailable). |
 | `provider` | `"langfuse" \| "local"` | Where the full trace is stored. |
 | `external_url` | `string \| null` | Direct URL to the Langfuse trace viewer. |
-| `cost` | `CostMetric` | Cost attributed to this trace. |
+| `cost` | `CostMetric` | Effective cost of the cell: the highest-priority source that has an amount. |
+| `cost_sources` | `CostMetric[]` | Every source that has an amount, highest priority first (optional; old runs have none). |
 | `summary` | `string \| null` | Short description of what was traced. |
 
 ```json
@@ -375,7 +385,7 @@ A link to an external Langfuse trace. Traces are optional — they are only writ
   "cost": {
     "amount": 0.018,
     "currency": "USD",
-    "source": "langfuse"
+    "source": "langfuse_cost"
   },
   "summary": "Agent call for task fix-bug, configuration gpt4o, rep 0"
 }
@@ -436,10 +446,12 @@ Captured before execution begins. The snapshot verifies that all cells in a run 
 | `python_version` | `string` | Python version string (e.g. `"3.11.9"`). |
 | `setup_commands_digest` | `string \| null` | Hash of the concatenated setup commands. |
 | `guardrails_digest` | `string \| null` | Hash of the active guardrail policy file. |
-| `sandbox_policy` | `string` | Isolation level: `"logical"`, `"os_policy"`, `"container"`, or `"vm"`. |
-| `network_policy` | `string` | Requested network policy: `"full"`, `"allowlist"`, or `"none"`; OS and remote providers reject unsupported `allowlist`. Effective policy is recorded in workspace evidence. |
+| `sandbox_policy` | `string \| null` | Isolation level (`"logical"`, `"os_policy"`, `"container"`, `"vm"`) when every column uses the same one; `null` when columns differ (see `environments`). |
+| `network_policy` | `string \| null` | Requested network policy (`"full"`, `"allowlist"`, `"none"`) when every column uses the same one; `null` when columns differ. OS and remote providers reject unsupported `allowlist`. Effective policy is recorded in workspace evidence. |
+| `environments` | `object` | Map of `config_id → task_id → {isolation_level, trust_level, network_policy, resource_limits}`: the effective environment of each column for each task (see [column environment](/reference/eval-yaml#environment-per-column-isolation)). Empty on runs recorded before column-level environments. |
 | `toolchain_fingerprint` | `object` | Key tool versions (e.g. `{"uv": "0.4.1", "node": "22.0.0"}`). |
 | `fixture_digests` | `object` | Map of fixture path → SHA-256 for multi-source fixtures. |
+| `dimension_digests` | `object` | Map of `config_id → {harness, model, params, subject, environment}`, each a 64-character SHA-256 hex digest computed at plan time. Empty on runs recorded before per-dimension comparability. |
 | `timestamp` | `string` | ISO-8601 UTC timestamp. |
 | `caveats` | `string[]` | Snapshot warnings (e.g. `["dirty working tree"]`). |
 
@@ -494,24 +506,34 @@ Only an unavailable `os_policy` provider may fall back to `logical`, with a cave
 
 ## CostMetric
 
-A monetary cost measurement attached to a trace or a configuration's aggregate statistics. `amount` may be `null` when cost data is unavailable (e.g. no Langfuse integration).
+A monetary cost measurement attached to a trace or to aggregate statistics. `amount` may be `null` when cost data is unavailable.
+
+Sources, by priority: `agent_reported` (the harness's own structured output; `claude-code` reports `total_cost_usd`), then `langfuse_cost` / `langfuse_tokens`, then `unavailable`. micro-eval never estimates a cost and never reads one from the last line of stdout, so a plain-text or `custom` agent cannot report its own cost. A killed or timed-out cell has no `agent_reported` cost. The LLM judge's cost is not included in any total.
 
 | Field | Type | Description |
 |---|---|---|
 | `amount` | `float \| null` | Cost amount. `null` means not available. |
 | `currency` | `string` | ISO-4217 currency code. Defaults to `"USD"`. |
-| `source` | `string` | Where the cost figure came from: `"langfuse"`, `"estimated"`, `"manual"`. |
+| `source` | `string` | Where the cost figure came from: `"agent_reported"`, `"langfuse_cost"`, `"langfuse_tokens"`, or `"unavailable"`. |
+| `reporter` | `string \| null` | Harness catalog id that reported the amount (for example `"claude-code"`); `null` for other sources and for runs written before this field existed. |
+| `covered_cells` | `integer \| null` | Totals only: cells that carry an amount. `null` on a single cell. |
+| `total_cells` | `integer \| null` | Totals only: cells the total covers. When `covered_cells < total_cells` the amount is shown as "at least". |
 
 ```json
 {
   "amount": 0.018,
   "currency": "USD",
-  "source": "langfuse"
+  "source": "agent_reported",
+  "reporter": "claude-code"
 }
 ```
 
+::: tip Nominal values
+An amount reported by Claude Code may be a nominal value under a subscription, not a bill. The pages say so next to it.
+:::
+
 ::: tip Cost availability
-Cost data is only populated when Langfuse is configured via `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`. When those variables are absent, micro-eval sets `amount: null` and `source: "unavailable"` rather than failing the run.
+`claude-code` columns report cost without any setup. Other columns only have a cost when Langfuse is configured via `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`. Otherwise micro-eval sets `amount: null` and `source: "unavailable"` rather than failing the run.
 :::
 
 ---

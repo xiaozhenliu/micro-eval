@@ -28,6 +28,7 @@ micro-eval 将所有评测数据以 JSON 文件的形式存储在 `.micro-eval/r
 | `status` | `"planned" \| "running" \| "completed" \| "failed" \| "partial" \| "cancelled"` | 生命周期状态。`partial` 表示结果数少于计划 cell 数；`cancelled` 会保留取消前已完成 cell 的结果。 |
 | `created_at` | `string` | ISO-8601 UTC 时间戳。 |
 | `completed_at` | `string \| null` | run 完成或失败时设置。 |
+| `stop_reason` | `"budget_exceeded" \| null` | 已知成本达到 `evaluation.budget.budget_usd` 而停止调度，且还有 cell 未执行时设置（状态仍为 `partial`）；其他 run 为 `null`，包括此字段出现之前写入的 run。 |
 | `failure_reason` | `string \| null` | run 失败或异常终止时的说明信息；成功时为 `null`。 |
 | `output_dir` | `string` | `.micro-eval/runs/<run-id>/` 的绝对路径。 |
 | `config_hash` | `string` | 所用 eval.yaml 的 SHA-256 哈希值。 |
@@ -99,7 +100,7 @@ micro-eval 将所有评测数据以 JSON 文件的形式存储在 `.micro-eval/r
 | `stderr_summary` | `string \| null` | stderr 的前 500 个字符。 |
 | `exit_code` | `integer \| null` | 进程退出码。 |
 | `latency_s` | `float` | 实际执行耗时（秒）。 |
-| `failure_mode` | `string \| null` | `status != "pass"` 时的分类失败标签。 |
+| `failure_mode` | `string \| null` | `status != "pass"` 时的分类失败标签。`"setup_failed"` 表示任务 setup 在这一列自己的环境里失败；它不是 agent 失败，会与 agent 失败分开显示。 |
 | `stdout_truncated` | `boolean` | stdout 是否被截断为摘要。 |
 | `stderr_truncated` | `boolean` | stderr 是否被截断为摘要。 |
 | `output_truncated` | `boolean` | agent 输出是否被截断。 |
@@ -169,6 +170,7 @@ micro-eval 将所有评测数据以 JSON 文件的形式存储在 `.micro-eval/r
 | `aggregation` | `AggregationResult` | 每个 configuration 的 `ConfigurationStats`。 |
 | `timestamp` | `string` | 报告生成时的 ISO-8601 UTC 时间戳。 |
 | `recommended_action` | `string \| null` | 可选的自由文本建议。 |
+| `comparability` | `Comparability \| null` | baseline 与 candidate 之间哪些配置维度不同：`{status: "comparable" \| "not_comparable" \| "legacy", differing_dimensions: string[], tested_dimensions: string[] \| null}`。该字段出现之前写入的报告为 `null`。见[决策](/zh/guide/decision#哪些维度不同)。 |
 
 **DecisionStatus 取值：**
 
@@ -228,7 +230,7 @@ micro-eval 将所有评测数据以 JSON 文件的形式存储在 `.micro-eval/r
 | `pass_hat_k` | `Record<int, float> \| null` | pass^k：全部 k 次尝试通过的估计概率。 |
 | `mean_latency_ms` | `float \| null` | 所有已记录 cell 的平均实际耗时（毫秒）。 |
 | `median_latency_ms` | `float \| null` | 实际耗时中位数（毫秒）。 |
-| `total_cost` | `CostMetric` | 该 configuration 所有 cell 的成本总和。 |
+| `total_cost` | `CostMetric` | 该 configuration 中有成本的 cell 的成本合计，带覆盖率（`covered_cells` / `total_cells`）。覆盖不全时合计只是下限。 |
 | `denominator_policy` | `"include_failed" \| "exclude_failed"` | 计入 `pass_rate` 的 cell 范围。 |
 | `caveats` | `string[]` | 如 `["2 cells timed out"]`。 |
 
@@ -244,7 +246,9 @@ micro-eval 将所有评测数据以 JSON 文件的形式存储在 `.micro-eval/r
   "total_cost": {
     "amount": 0.142,
     "currency": "USD",
-    "source": "langfuse"
+    "source": "langfuse_cost",
+    "covered_cells": 9,
+    "total_cells": 9
   },
   "denominator_policy": "exclude_failed",
   "caveats": []
@@ -270,7 +274,12 @@ micro-eval 将所有评测数据以 JSON 文件的形式存储在 `.micro-eval/r
 | `rubric_hash` | `string \| null` | LLM judge 或人工评测所用评分标准的 SHA-256 哈希值。 |
 | `comment` | `string \| null` | 评测器的自由文本推理说明。 |
 | `evidence_refs` | `string[]` | 支撑本次评测的 `EvidenceItem` ID 列表。 |
+| `failure_tags` | `string[]` | 评审者给 cell 打的失败标签。只有 `human` 记录可以带标签；为空时 `run.json` 中不写该字段，没有该字段的旧记录读回为 `[]`。每个标签匹配 `^[a-z0-9][a-z0-9_-]{0,39}$`，每条记录最多 10 个，写入前按输入顺序去重。它不同于 `failure_mode`（引擎写的机器失败原因）。 |
 | `created_at` | `string` | ISO-8601 UTC 时间戳。 |
+
+::: tip 失败标签
+run 页按列统计标签：每个 cell 只取**最后一条**人工评分，分母是该列有人工评分的 cell 数。统计只用于展示，不会改变 verdict、confidence 或 caveat。
+:::
 
 ::: tip 评测流水线
 micro-eval 按顺序运行各评测器：**确定性验证器 → LLM judge → 人工标注**。每个阶段均为可选。确定性检查失败的 cell 不会进入 LLM judge 阶段，除非显式配置。
@@ -363,7 +372,8 @@ micro-eval 按顺序运行各评测器：**确定性验证器 → LLM judge → 
 | `trace_id` | `string` | Langfuse trace ID（Langfuse 不可用时为本地 UUID）。 |
 | `provider` | `"langfuse" \| "local"` | 完整 trace 的存储位置。 |
 | `external_url` | `string \| null` | Langfuse trace 查看器的直接 URL。 |
-| `cost` | `CostMetric` | 归因于本 trace 的成本。 |
+| `cost` | `CostMetric` | 该 cell 的有效成本：有金额的来源中优先级最高的一个。 |
+| `cost_sources` | `CostMetric[]` | 所有有金额的来源，按优先级排列（可选；旧 run 没有此字段）。 |
 | `summary` | `string \| null` | 被追踪内容的简短描述。 |
 
 ```json
@@ -374,7 +384,7 @@ micro-eval 按顺序运行各评测器：**确定性验证器 → LLM judge → 
   "cost": {
     "amount": 0.018,
     "currency": "USD",
-    "source": "langfuse"
+    "source": "langfuse_cost"
   },
   "summary": "Agent call for task fix-bug, configuration gpt4o, rep 0"
 }
@@ -435,10 +445,12 @@ micro-eval 按顺序运行各评测器：**确定性验证器 → LLM judge → 
 | `python_version` | `string` | Python 版本字符串（如 `"3.11.9"`）。 |
 | `setup_commands_digest` | `string \| null` | 所有 setup 命令拼接后的哈希值。 |
 | `guardrails_digest` | `string \| null` | 当前有效 guardrail 策略文件的哈希值。 |
-| `sandbox_policy` | `string` | 隔离级别：`"logical"`、`"os_policy"`、`"container"` 或 `"vm"`。 |
-| `network_policy` | `string` | 请求的网络策略：`"full"`、`"allowlist"` 或 `"none"`；OS 和远程 provider 拒绝尚不支持的 `allowlist`。实际策略记录在 workspace evidence 中。 |
+| `sandbox_policy` | `string \| null` | 所有列隔离级别相同时为该级别（`"logical"`、`"os_policy"`、`"container"`、`"vm"`）；各列不同时为 `null`（见 `environments`）。 |
+| `network_policy` | `string \| null` | 所有列网络策略相同时为该策略（`"full"`、`"allowlist"`、`"none"`）；各列不同时为 `null`。OS 和远程 provider 拒绝尚不支持的 `allowlist`。实际策略记录在 workspace evidence 中。 |
+| `environments` | `object` | `config_id → task_id → {isolation_level, trust_level, network_policy, resource_limits}`：每列在每个任务上的有效环境（见[列级 environment](/zh/reference/eval-yaml#environment-列级隔离)）。列级 environment 出现之前记录的 run 为空。 |
 | `toolchain_fingerprint` | `object` | 关键工具版本（如 `{"uv": "0.4.1", "node": "22.0.0"}`）。 |
 | `fixture_digests` | `object` | 多源 fixture 的路径到 SHA-256 映射。 |
+| `dimension_digests` | `object` | `config_id → {harness, model, params, subject, environment}` 的映射，每项是计划期计算的 64 位 SHA-256 十六进制摘要。在分项可比性之前记录的 run 里为空。 |
 | `timestamp` | `string` | ISO-8601 UTC 时间戳。 |
 | `caveats` | `string[]` | 快照警告（如 `["dirty working tree"]`）。 |
 
@@ -493,24 +505,34 @@ micro-eval 按顺序运行各评测器：**确定性验证器 → LLM judge → 
 
 ## CostMetric
 
-附加到 trace 或 configuration 汇总统计上的货币成本数据。当成本数据不可用时（如未集成 Langfuse），`amount` 可为 `null`。
+附加到 trace 或汇总统计上的货币成本数据。当成本数据不可用时，`amount` 可为 `null`。
+
+来源按优先级为：`agent_reported`（harness 自己的结构化输出，`claude-code` 上报 `total_cost_usd`）、`langfuse_cost` / `langfuse_tokens`、`unavailable`。micro-eval 不估算成本，也不从 stdout 最后一行读成本，所以纯文本或 `custom` 的 agent 不能自报成本。被终止或超时的 cell 没有 `agent_reported` 成本。LLM judge 的成本不计入任何合计。
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `amount` | `float \| null` | 成本金额，`null` 表示不可用。 |
 | `currency` | `string` | ISO-4217 货币代码，默认为 `"USD"`。 |
-| `source` | `string` | 成本数据来源：`"langfuse"`、`"estimated"` 或 `"manual"`。 |
+| `source` | `string` | 成本数据来源：`"agent_reported"`、`"langfuse_cost"`、`"langfuse_tokens"` 或 `"unavailable"`。 |
+| `reporter` | `string \| null` | 上报金额的 harness 目录 id（例如 `"claude-code"`）；其他来源以及此字段出现前写入的 run 为 `null`。 |
+| `covered_cells` | `integer \| null` | 仅合计使用：有金额的 cell 数。单个 cell 上为 `null`。 |
+| `total_cells` | `integer \| null` | 仅合计使用：该合计涵盖的 cell 数。`covered_cells < total_cells` 时金额显示为"至少"。 |
 
 ```json
 {
   "amount": 0.018,
   "currency": "USD",
-  "source": "langfuse"
+  "source": "agent_reported",
+  "reporter": "claude-code"
 }
 ```
 
+::: tip 名义值
+Claude Code 上报的金额在订阅制下可能只是名义值，不是账单。页面会在金额旁注明。
+:::
+
 ::: tip 成本数据可用性
-成本数据仅在通过 `LANGFUSE_PUBLIC_KEY` 和 `LANGFUSE_SECRET_KEY` 配置 Langfuse 后才会填充。缺少这些变量时，micro-eval 会将 `amount` 设为 `null`、`source` 设为 `"unavailable"`，而不会导致 run 失败。
+`claude-code` 列无需任何配置即可上报成本。其他列只有在通过 `LANGFUSE_PUBLIC_KEY` 和 `LANGFUSE_SECRET_KEY` 配置 Langfuse 后才有成本。缺少这些变量时，micro-eval 会将 `amount` 设为 `null`、`source` 设为 `"unavailable"`，而不会导致 run 失败。
 :::
 
 ---

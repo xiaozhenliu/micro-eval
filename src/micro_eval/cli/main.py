@@ -10,12 +10,15 @@ import typer
 from micro_eval.cli.build_plan import build_plan_command
 from micro_eval.cli.config_cmd import config_app
 from micro_eval.cli.evaluate import apply_evaluation_command
+from micro_eval.cli.harness_cmd import harness_app
 from micro_eval.cli.init import init_command
 from micro_eval.cli.list import list_command
+from micro_eval.cli.pairwise_cmd import pairwise_app
 from micro_eval.cli.queue_cmd import queue_app
 from micro_eval.cli.report import report_command
 from micro_eval.cli.run import run_command
 from micro_eval.cli.serve import serve_command, worker_command
+from micro_eval.cli.subjects_cmd import subjects_app
 from micro_eval.cli.template_cmd import template_app
 from micro_eval.cli.validate import validate_command
 from micro_eval.cli.workspace_cmd import workspace_app
@@ -39,6 +42,9 @@ app.add_typer(workspace_app, name="workspace")
 app.add_typer(template_app, name="template")
 app.add_typer(queue_app, name="queue")
 app.add_typer(config_app, name="config")
+app.add_typer(pairwise_app, name="pairwise")
+app.add_typer(subjects_app, name="subjects")
+app.add_typer(harness_app, name="harness")
 
 
 @app.command()
@@ -60,6 +66,11 @@ def ui(
         )
     except FileNotFoundError:
         typer.echo("Error: npm not found. Install Node.js first.", err=True)
+        raise typer.Exit(1)
+    except subprocess.CalledProcessError as exc:
+        # A failing dev server (port in use, missing deps) is a user-facing
+        # error, not a traceback.
+        typer.echo(f"Error: UI server exited with status {exc.returncode}.", err=True)
         raise typer.Exit(1)
     except KeyboardInterrupt:
         typer.echo("\nUI stopped.")

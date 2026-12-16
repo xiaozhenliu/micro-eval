@@ -36,7 +36,12 @@ export async function PUT(request: Request, context: RouteContext) {
   const parsed = ConfigurationInputSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: "invalid configuration", detail: parsed.error.message },
+      {
+        error: "invalid configuration",
+        // Path + message only: ZodError.message serialises every issue,
+        // including the unknown keys of a rejected environment object.
+        detail: parsed.error.issues.map((issue) => `${issue.path.join(".") || "body"}: ${issue.message}`).join("; "),
+      },
       { status: 400 },
     );
   }

@@ -4,7 +4,7 @@ language: zh-CN
 agent_read: false
 authoritative: docs/engineering/architecture-guardrails.md
 date: 2026-06-02
-updated_at: 2026-09-27T16:00+08:00
+updated_at: 2026-09-29T12:58+08:00
 status: draft
 type: engineering-guidelines
 tags:
@@ -18,7 +18,7 @@ tags:
 > **翻译参考，非权威版本。** 本文件是 [architecture-guardrails.md](architecture-guardrails.md) 的中文翻译，仅供人类阅读。
 > 规范以英文原版为准；两者不一致时一律以英文版为准。Agent 与自动化流程必须阅读英文原版，不要读取本文件。
 
-本文档把 Unicorn 架构不变量转成工程实现边界。架构事实以 `docs/superpowers/specs/2026-06-02-unicorn-design.md` Part I 为准。
+本文档把 Unicorn 架构不变量转成工程实现边界。架构事实以 `docs/superpowers/specs/architecture.md` Part I 为准。
 
 ## 决策闭环
 

@@ -20,7 +20,9 @@ from typing import Any
 from micro_eval.engine.providers.base import (
     CommandResult, ExecutionRequest, IsolationLevel, NetworkPolicy, WorkspaceHandle,
 )
-from micro_eval.engine.providers.git_worktree import GitWorktreeProvider, WorkspaceProviderError
+from micro_eval.engine.providers.git_worktree import (
+    GitWorktreeProvider, WorkspaceEntryExistsError, WorkspaceProviderError,
+)
 from micro_eval.engine.providers.remote_files import (
     CONTROL_NAMES, ENTRY_LIMIT, REMOTE_FILES, TRANSFER_CHUNK, TRANSFER_LIMIT,
     read_source, safe_relative, source_files, write_host_file,
@@ -96,6 +98,8 @@ def _payload(value: dict[str, Any]) -> str:
 class _RemoteProvider:
     level: IsolationLevel
     root = Path("/home/user/micro-eval")
+    # Resource limits this provider forwards to its sandbox (E2B: none).
+    enforced_limits: tuple[str, ...] = ()
 
     def __init__(self, project_root: Path) -> None:
         self._project_root = project_root.resolve()
@@ -112,7 +116,7 @@ class _RemoteProvider:
     def _configured(self) -> bool:
         raise NotImplementedError
 
-    def _start(self, policy: NetworkPolicy) -> Any:
+    def _start(self, policy: NetworkPolicy, resource_limits: dict[str, int | float]) -> Any:
         raise NotImplementedError
 
     def _run(self, sandbox: Any, argv: list[str], *, cap: int, timeout_s: float = 60) -> str:
@@ -121,13 +125,23 @@ class _RemoteProvider:
     def _kill(self, sandbox: Any) -> str | None:
         raise NotImplementedError
 
-    def create(self, spec: WorkspaceSpec, *, cell_id: str, run_id: str) -> WorkspaceHandle:
+    def create(
+        self, spec: WorkspaceSpec, *, cell_id: str, run_id: str,
+        resource_limits: dict[str, int | float] | None = None,
+    ) -> WorkspaceHandle:
         if not self._configured():
             raise WorkspaceProviderError(self._credential_error())
         policy = spec.network_policy or NetworkPolicy.none
         if policy == NetworkPolicy.allowlist:
             raise WorkspaceProviderError(f"{self.name} does not implement network allowlist")
-        sandbox = self._start(policy)
+        limits = dict(resource_limits or {})
+        unsupported = sorted(set(limits) - set(self.enforced_limits))
+        if unsupported:
+            # Never start a sandbox that silently ignores a requested limit.
+            raise WorkspaceProviderError(
+                f"{self.name} cannot enforce resource limit(s): {', '.join(unsupported)}"
+            )
+        sandbox = self._start(policy, limits)
         handle = None
         try:
             key = uuid.uuid4().hex
@@ -396,11 +410,38 @@ class _RemoteProvider:
             self._files(handle, {"op": "write", "path": str(path), "offset": offset,
                 "data": base64.b64encode(data[offset:offset + TRANSFER_CHUNK]).decode(), "mode": mode})
 
-    def write_file(self, handle: WorkspaceHandle, path: Path, data: bytes) -> None:
-        self._write(handle, path, data)
+    def write_file(self, handle: WorkspaceHandle, path: Path, data: bytes, *, mode: int = 0o600) -> None:
+        self._write(handle, path, data, mode=mode)
 
     def path_exists(self, handle: WorkspaceHandle, path: Path) -> bool:
         return self._files(handle, {"op": "exists", "path": str(path)}) is True
+
+    def create_workspace_directory(
+        self, handle: WorkspaceHandle, path: Path, *, exclusive: bool = True
+    ) -> None:
+        """Create a workspace directory remotely; exclusive never overwrites."""
+        self._check_path(handle, path)
+        try:
+            raw = self._run(
+                self._sandbox(handle),
+                ["python3", "-c", REMOTE_FILES, _payload(
+                    {"op": "mkdir", "path": str(path), "exclusive": exclusive}
+                )],
+                cap=1024 * 1024,
+            )
+        except Exception as exc:
+            handle.metadata["execution_unavailable"] = "true"
+            self.cleanup(handle)
+            raise WorkspaceProviderError("remote filesystem transport failed") from exc
+        try:
+            result = json.loads(raw)
+        except Exception as exc:
+            raise WorkspaceProviderError("remote filesystem transfer failed") from exc
+        if result.get("ok") is True:
+            return
+        if result.get("error") == "exists":
+            raise WorkspaceEntryExistsError("remote workspace entry already exists")
+        raise WorkspaceProviderError("remote filesystem operation rejected")
 
     def collect_output(self, handle: WorkspaceHandle, execution_output: Path,
                        host_output: Path, byte_limit: int) -> bool:
@@ -507,7 +548,7 @@ class E2BProvider(_RemoteProvider):
     def _credential_error(self) -> str:
         return f"E2B provider requires {E2B_API_KEY_ENV}; remote execution has no local fallback"
 
-    def _start(self, policy: NetworkPolicy) -> Any:
+    def _start(self, policy: NetworkPolicy, resource_limits: dict[str, int | float]) -> Any:
         try:
             from e2b import Sandbox
         except ImportError as exc:
@@ -554,6 +595,7 @@ class ModalProvider(_RemoteProvider):
     name = "modal"
     level = IsolationLevel.container
     root = Path("/micro-eval")
+    enforced_limits = ("memory_mb", "cpu_cores")
 
     def __init__(self, project_root: Path) -> None:
         super().__init__(project_root)
@@ -570,11 +612,19 @@ class ModalProvider(_RemoteProvider):
         return (f"Modal provider requires {MODAL_TOKEN_ID_ENV} and {MODAL_TOKEN_SECRET_ENV}; "
                 "remote execution has no local fallback")
 
-    def _start(self, policy: NetworkPolicy) -> Any:
+    def _start(self, policy: NetworkPolicy, resource_limits: dict[str, int | float]) -> Any:
         try:
             import modal
         except ImportError as exc:
             raise WorkspaceProviderError("Modal SDK not installed; install micro-eval[modal]") from exc
+        # Modal takes memory in MiB and CPU as a core count; only declared
+        # limits are passed, so an unset limit keeps the SDK default.
+        limit_kwargs: dict[str, Any] = {}
+        if "memory_mb" in resource_limits:
+            limit_kwargs["memory"] = int(resource_limits["memory_mb"])
+        if "cpu_cores" in resource_limits:
+            limit_kwargs["cpu"] = float(resource_limits["cpu_cores"])
+
         async def create() -> Any:
             client = app = None
             attempted = False
@@ -587,6 +637,7 @@ class ModalProvider(_RemoteProvider):
                     return await modal.Sandbox.create.aio(
                         app=app, name=name, image=modal.Image.debian_slim(python_version="3.11"),
                         timeout=3600, block_network=policy == NetworkPolicy.none, client=client,
+                        **limit_kwargs,
                     )
             except Exception as creation_error:
                 if attempted:

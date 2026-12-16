@@ -1,6 +1,6 @@
 # 示例
 
-micro-eval 附带 5 个源码检出示例，覆盖 43 项已跟踪功能，包括确定性矩阵运行、沙箱化 workspace 隔离、会话评分和 Team Server 工作流。
+micro-eval 附带 6 个源码检出示例，覆盖 45 项已跟踪功能，包括确定性矩阵运行、沙箱化 workspace 隔离、按列挂载 skill、会话评分和 Team Server 工作流。
 
 ::: tip 源码检出示例
 示例位于代码仓库的 `examples/` 目录下，不随 wheel 包分发。运行前请先克隆仓库。
@@ -20,6 +20,7 @@ python examples/run-example.py
 python examples/run-example.py --example multi-task-matrix
 python examples/run-example.py --example git-workspace-isolation
 python examples/run-example.py --example conversational-eval
+python examples/run-example.py --example skill-quick-compare
 python examples/run-example.py --example team-server-quickstart
 ```
 
@@ -44,6 +45,7 @@ python examples/run-example.py --real
 | [Multi-Task Matrix](/zh/examples/multi-task-matrix) | 2 configs × 3 tasks × 2 reps = 12 个 cell，并包含刻意设置的部分失败 candidate | 全部 4 种 expectation 和 setup 命令；`eval.enriched.yaml` 增加高级执行与决策字段 |
 | [Git Workspace Isolation](/zh/examples/git-workspace-isolation) | 每个 cell 使用独立 `git_repo` worktree，并演示两次运行的趋势分析 | OS 策略沙箱、fixture digest、toolchain fingerprint、drift breakpoint |
 | [Conversational Evaluation](/zh/guide/conversational-evaluation) | 通过 DeepEval ConversationSimulator 进行多轮会话评分 | JSONL subprocess bridge、5 种 conversational metric、结构化 RubricSpec；需要 DeepEval 和 LLM provider |
+| [Skill Quick Compare](/zh/guide/quick-compare) | 离线的按列 skill 挂载：同名 skill 的两个版本并排比较 | `subject` 挂载、subject 证据（别名 + 相对路径 + 摘要，无主机路径）、确定性 echo harness；完全离线 |
 | [Team Server Quickstart](/zh/guide/team-server) | 使用确定性 mock agent 演示端到端 `micro-eval serve` 工作流 | template、workspace、HTTP enqueue、成员归因、串行队列；需要先执行一次 `cd ui && npm run build` |
 
 ## 功能覆盖矩阵
@@ -52,51 +54,53 @@ python examples/run-example.py --real
 
 `docs` = README 提供了配置片段；该功能无离线 mock 路径。
 
-| 功能 | codefix-showdown | multi-task-matrix | git-workspace-isolation | conversational-eval | team-server |
-|---|:---:|:---:|:---:|:---:|:---:|
-| 矩阵执行（Tasks × Configs × Reps） | ✓ | ✓ | ✓ | ✓ | |
-| 多任务 | | ✓ | ✓ | ✓ | |
-| `files` workspace | ✓ | ✓ | | | ✓ |
-| `git_repo` workspace | | | ✓ | | |
-| `blank` workspace | ✓ (eval.blank) | | | | |
-| `exit_code` 期望 | | ✓ | | | |
-| `contains` 期望 | ✓ | ✓ | ✓ | | ✓ |
-| `file_exists` 期望 | | ✓ | | | |
-| `command` 期望 | | ✓ | | | |
-| `stdin` input mode | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `file` input mode | ✓ (eval.blank) | | | | |
-| `stdout` 输出模式 | | docs | ✓ | ✓ | |
-| `file` 输出模式 | ✓ | ✓ | | | ✓ |
-| `directory` 输出模式 | | docs | | | |
-| `setup` 命令 | | ✓ | | | |
-| Process trace | ✓ | ✓ | ✓ | ✓ | ✓ |
-| OS 策略沙箱 | | | ✓ | | |
-| Fixture digest | | | ✓ | | |
-| Toolchain fingerprint | | | ✓ | | |
-| 趋势分析 + drift breakpoint | | | ✓ | | |
-| pass@k / pass^k 聚合 | ✓ | ✓ | ✓ | | |
-| Caveat（真实触发） | | ✓ | ✓ | | |
-| 人工标注指南 | | | ✓ (README) | | |
-| LLM Judge | | | docs | | |
-| Langfuse trace | | | docs | | |
-| Secrets channel | | | docs | | |
-| E2B VM / Modal 容器 | | | docs | | |
-| 会话评测 | | | | ✓ | |
-| JSONL subprocess bridge | | | | ✓ | |
-| 结构化 RubricSpec | | | | ✓ | |
-| `randomize_execution_order` | | ✓ (enriched) | | | |
-| `skills_profile` | | ✓ (enriched) | | | |
-| `parameters` | | ✓ (enriched) | | | |
-| `denominator_policy: exclude_failed` | | ✓ (enriched) | | | |
-| `inconclusive_policy: block` | | ✓ (enriched) | | | |
-| `stop_on_cell_error: true` | | ✓ (enriched) | | | |
-| `micro-eval serve` | | | | | ✓ |
-| Template management | | | | | ✓ |
-| Workspace management | | | | | ✓ |
-| HTTP API（evaluate） | | | | | ✓ |
-| 成员归因 | | | | | ✓ |
-| 串行队列 | | | | | ✓ |
-| CSRF 防护 | | | | | ✓ |
+| 功能 | codefix-showdown | multi-task-matrix | git-workspace-isolation | conversational-eval | skill-quick-compare | team-server |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| 矩阵执行（Tasks × Configs × Reps） | ✓ | ✓ | ✓ | ✓ | ✓ | |
+| 多任务 | | ✓ | ✓ | ✓ | | |
+| `files` workspace | ✓ | ✓ | | | ✓ | ✓ |
+| `git_repo` workspace | | | ✓ | | | |
+| `blank` workspace | ✓ (eval.blank) | | | | | |
+| `exit_code` 期望 | | ✓ | | | | |
+| `contains` 期望 | ✓ | ✓ | ✓ | | ✓ | ✓ |
+| `file_exists` 期望 | | ✓ | | | | |
+| `command` 期望 | | ✓ | | | | |
+| `stdin` input mode | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `file` input mode | ✓ (eval.blank) | | | | | |
+| `stdout` 输出模式 | | docs | ✓ | ✓ | ✓ | |
+| `file` 输出模式 | ✓ | ✓ | | | | ✓ |
+| `directory` 输出模式 | | docs | | | | |
+| `setup` 命令 | | ✓ | | | | |
+| Process trace | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| OS 策略沙箱 | | | ✓ | | | |
+| Fixture digest | | | ✓ | | | |
+| Toolchain fingerprint | | | ✓ | | | |
+| 趋势分析 + drift breakpoint | | | ✓ | | | |
+| pass@k / pass^k 聚合 | ✓ | ✓ | ✓ | | | |
+| Caveat（真实触发） | | ✓ | ✓ | | | |
+| 人工标注指南 | | | ✓ (README) | | | |
+| LLM Judge | | | docs | | | |
+| Langfuse trace | | | docs | | | |
+| Secrets channel | | | docs | | | |
+| E2B VM / Modal 容器 | | | docs | | | |
+| 会话评测 | | | | ✓ | | |
+| JSONL subprocess bridge | | | | ✓ | | |
+| 结构化 RubricSpec | | | | ✓ | | |
+| `randomize_execution_order` | | ✓ (enriched) | | | | |
+| `skills_profile` | | ✓ (enriched) | | | | |
+| `subject` 挂载（按列） | | | | | ✓ | |
+| Subject 证据（别名 + 相对路径 + 摘要，无主机路径） | | | | | ✓ | |
+| `parameters` | | ✓ (enriched) | | | | |
+| `denominator_policy: exclude_failed` | | ✓ (enriched) | | | | |
+| `inconclusive_policy: block` | | ✓ (enriched) | | | | |
+| `stop_on_cell_error: true` | | ✓ (enriched) | | | | |
+| `micro-eval serve` | | | | | | ✓ |
+| Template management | | | | | | ✓ |
+| Workspace management | | | | | | ✓ |
+| HTTP API（evaluate） | | | | | | ✓ |
+| 成员归因 | | | | | | ✓ |
+| 串行队列 | | | | | | ✓ |
+| CSRF 防护 | | | | | | ✓ |
 
 ## Config Variants
 

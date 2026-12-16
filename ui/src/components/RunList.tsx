@@ -14,7 +14,10 @@ function formatTimestamp(ts: string): string {
 function passRate(run: Run, configurationId: string): string {
   const stats = run.decision?.aggregation.per_configuration[configurationId];
   if (stats) return stats.pass_rate == null ? "N/A" : `${Math.round(stats.pass_rate * 100)}%`;
-  const results = run.results.filter((r) => r.configuration_id === configurationId);
+  // A setup failure means the agent never ran, so it is not a sample.
+  const results = run.results.filter(
+    (r) => r.configuration_id === configurationId && r.failure_mode !== "setup_failed",
+  );
   if (results.length === 0) return "N/A";
   const passed = results.filter((r) =>
     r.pass_fail == null ? r.status === "pass" : r.pass_fail === "pass"

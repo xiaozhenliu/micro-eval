@@ -2,35 +2,54 @@
 
 import { useState, useTransition } from "react";
 import type { CellResult } from "@/lib/schema";
+import { validateTagInput } from "@/lib/failure-tags";
 
 interface AnnotationPanelProps {
   runId: string;
   cells: CellResult[];
   workspaceId?: string;
+  /** Failure tags already used in this project, offered as suggestions. */
+  knownTags?: string[];
 }
 
-export function AnnotationPanel({ runId, cells, workspaceId }: AnnotationPanelProps) {
+export function AnnotationPanel({ runId, cells, workspaceId, knownTags = [] }: AnnotationPanelProps) {
   if (cells.length === 0) return null;
   return (
     <section className="mt-8 border border-neutral-800 rounded-lg p-6">
       <h3 className="text-base font-semibold mb-4">Human Evaluation</h3>
       <div className="space-y-4">
         {cells.map((cell) => (
-          <EvaluationForm key={cell.cell_id} runId={runId} cell={cell} workspaceId={workspaceId} />
+          <EvaluationForm key={cell.cell_id} runId={runId} cell={cell} workspaceId={workspaceId} knownTags={knownTags} />
         ))}
       </div>
     </section>
   );
 }
 
-function EvaluationForm({ runId, cell, workspaceId }: { runId: string; cell: CellResult; workspaceId?: string }) {
+function EvaluationForm({
+  runId,
+  cell,
+  workspaceId,
+  knownTags,
+}: {
+  runId: string;
+  cell: CellResult;
+  workspaceId?: string;
+  knownTags: string[];
+}) {
   const [passFail, setPassFail] = useState<"pass" | "fail">(cell.pass_fail ?? "pass");
   const [score, setScore] = useState(cell.score ?? 1);
   const [comment, setComment] = useState("");
+  const [tagText, setTagText] = useState("");
   const [status, setStatus] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   function submit() {
+    const parsedTags = validateTagInput(tagText);
+    if (parsedTags.error) {
+      setStatus(parsedTags.error);
+      return;
+    }
     startTransition(async () => {
       setStatus(null);
       const cellParam = encodeURIComponent(cell.cell_id);
@@ -50,7 +69,7 @@ function EvaluationForm({ runId, cell, workspaceId }: { runId: string; cell: Cel
       const response = await fetch(url, {
         method: "POST",
         headers,
-        body: JSON.stringify({ pass_fail: passFail, score, scores: {}, comment, evaluator: "human" }),
+        body: JSON.stringify({ pass_fail: passFail, score, scores: {}, comment, evaluator: "human", failure_tags: parsedTags.tags }),
       });
       if (!response.ok) {
         setStatus("Failed to save evaluation");
@@ -58,6 +77,17 @@ function EvaluationForm({ runId, cell, workspaceId }: { runId: string; cell: Cel
       }
       setStatus("Saved. Refresh to see recomputed decision.");
     });
+  }
+
+  // Suggestions complete the token being typed (text after the last separator).
+  const currentToken = tagText.split(/[\s,]+/).pop() ?? "";
+  const usedTags = new Set(validateTagInput(tagText.slice(0, tagText.length - currentToken.length)).tags);
+  const suggestions = currentToken
+    ? knownTags.filter((tag) => tag.startsWith(currentToken) && tag !== currentToken && !usedTags.has(tag)).slice(0, 8)
+    : [];
+
+  function pickSuggestion(tag: string) {
+    setTagText(`${tagText.slice(0, tagText.length - currentToken.length)}${tag}, `);
   }
 
   return (
@@ -98,6 +128,33 @@ function EvaluationForm({ runId, cell, workspaceId }: { runId: string; cell: Cel
           className="bg-neutral-900 border border-neutral-700 rounded px-3 py-2 text-sm resize-none"
           placeholder="Why should this cell pass/fail?"
         />
+
+        <label className="text-sm text-neutral-400" htmlFor={`${cell.cell_id}-failure-tags`}>Failure tags</label>
+        <div>
+          <input
+            id={`${cell.cell_id}-failure-tags`}
+            value={tagText}
+            onChange={(event) => setTagText(event.target.value)}
+            autoComplete="off"
+            className="w-full bg-neutral-900 border border-neutral-700 rounded px-3 py-2 text-sm"
+            placeholder="Optional, comma separated, e.g. wrong-format, hallucination"
+          />
+          {suggestions.length > 0 && (
+            <ul role="listbox" aria-label="Failure tag suggestions" className="mt-1 flex flex-wrap gap-2">
+              {suggestions.map((tag) => (
+                <li key={tag} role="option" aria-selected={false}>
+                  <button
+                    type="button"
+                    onClick={() => pickSuggestion(tag)}
+                    className="px-2 py-1 text-xs rounded bg-neutral-800 hover:bg-neutral-700"
+                  >
+                    {tag}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </div>
       <div className="mt-3 flex items-center gap-3">
         <button

@@ -23,6 +23,7 @@ import {
   TraceRefSchema,
   EvaluationResultSchema,
 } from "../schema";
+import { ProjectDraftSchema } from "../project-schema";
 
 // Golden directory relative to this test file:
 // ui/src/lib/__tests__/ -> ../../../../tests/contract/golden/
@@ -88,6 +89,30 @@ describe("golden: run-phase2-full.json", () => {
       template_version: "1.0.0",
       job_id: "job-20260612T000000Z-12345678",
       server_name: "fixture-server",
+      tool_permissions: null,
+    });
+  });
+
+  it("keeps quick compare tool permission provenance (GRO-1238)", () => {
+    const base = raw as { server_context: Record<string, unknown> };
+    const run = RunSchema.parse({
+      ...base,
+      server_context: {
+        ...base.server_context,
+        tool_permissions: {
+          confirmed_tools: true,
+          confirmed_unsandboxed: false,
+          max_tools_at_submit: "shell",
+          sandbox_available_at_submit: true,
+        },
+      },
+    });
+    expect(run.server_context?.tool_permissions).toEqual({
+      schema_version: "1.0",
+      confirmed_tools: true,
+      confirmed_unsandboxed: false,
+      max_tools_at_submit: "shell",
+      sandbox_available_at_submit: true,
     });
   });
 
@@ -193,6 +218,56 @@ describe("golden: evaluation-result.json", () => {
     const result = EvaluationResultSchema.parse(raw);
     expect(result.evaluator_type).toBe("llm_judge");
   });
+
+  it("keeps the flat evaluator_meta sample parseable (R1 back-compat)", () => {
+    const result = EvaluationResultSchema.parse(raw);
+    expect(result.evaluator_meta).toEqual({ model: "gpt-4o-mini", temperature: 0 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// EvaluationResult: blind pairwise vote variant (GRO-1065, R1/R27)
+// ---------------------------------------------------------------------------
+
+describe("golden: evaluation-result-pairwise.json", () => {
+  const raw = loadGolden("evaluation-result-pairwise.json");
+
+  it("parses the nested pairwise_vote evaluator_meta", () => {
+    const result = EvaluationResultSchema.parse(raw);
+    expect(result.evaluator_type).toBe("human");
+    const vote = result.evaluator_meta?.["pairwise_vote"] as Record<string, unknown>;
+    expect(vote).toBeTruthy();
+    expect(vote.pair_id).toBe("pair-0123456789abcdef");
+    expect(vote.winner_slot).toBe("left");
+  });
+
+  it("strict: no top-level fields stripped by zod", () => {
+    const parsed = EvaluationResultSchema.parse(raw);
+    assertNoStrippedKeys(raw, parsed);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// EvaluationResult: human review with failure tags (GRO-1283)
+// ---------------------------------------------------------------------------
+
+describe("golden: evaluation-result-failure-tags.json", () => {
+  const raw = loadGolden("evaluation-result-failure-tags.json");
+
+  it("parses the failure tags", () => {
+    const result = EvaluationResultSchema.parse(raw);
+    expect(result.evaluator_type).toBe("human");
+    expect(result.failure_tags).toEqual(["wrong-format", "missing_section"]);
+  });
+
+  it("strict: no top-level fields stripped by zod", () => {
+    const parsed = EvaluationResultSchema.parse(raw);
+    assertNoStrippedKeys(raw, parsed);
+  });
+
+  it("older goldens without the field parse with an empty list", () => {
+    expect(EvaluationResultSchema.parse(loadGolden("evaluation-result.json")).failure_tags).toEqual([]);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -218,6 +293,47 @@ describe("golden: run-p0-contract.json", () => {
 });
 
 // ---------------------------------------------------------------------------
+// RunRecord: subject mount variant (GRO-1062)
+// ---------------------------------------------------------------------------
+
+describe("golden: run-subject-mount.json", () => {
+  const raw = loadGolden("run-subject-mount.json");
+
+  it("parses without error", () => {
+    expect(() => RunSchema.parse(raw)).not.toThrow();
+  });
+
+  it("strict: no top-level fields stripped by zod", () => {
+    const parsed = RunSchema.parse(raw);
+    assertNoStrippedKeys(raw, parsed);
+  });
+
+  it("snapshot subjects map mounted and unmounted columns", () => {
+    const run = RunSchema.parse(raw);
+    expect(run.same_start_snapshot?.subjects["a"]?.relative_path).toBe("skills/marker-skill");
+    expect(run.same_start_snapshot?.subjects["a"]?.digest).toHaveLength(64);
+    expect(run.same_start_snapshot?.subjects["b"]).toBeNull();
+  });
+
+  it("mounted cell carries subject_mount with a relative mount path", () => {
+    const run = RunSchema.parse(raw);
+    const mounted = run.results.find((r) => r.configuration_id === "a");
+    const unmounted = run.results.find((r) => r.configuration_id === "b");
+    expect(mounted?.subject_mount?.mount_path).toBe(".claude/skills/marker-skill");
+    expect(mounted?.subject_mount?.digest).toBe(run.same_start_snapshot?.subjects["a"]?.digest);
+    expect(unmounted?.subject_mount).toBeNull();
+  });
+
+  it("evidence contains a kind=subject_mount item cited by evidence_refs", () => {
+    const run = RunSchema.parse(raw);
+    const mountEvidence = run.evidence.find((e) => e.kind === "subject_mount");
+    expect(mountEvidence?.metadata.mount_path).toBe(".claude/skills/marker-skill");
+    const mounted = run.results.find((r) => r.configuration_id === "a");
+    expect(mounted?.evidence_refs).toContain(mountEvidence?.evidence_id);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // RunRecord: legacy v0.1.x variant (migration path)
 // ---------------------------------------------------------------------------
 
@@ -238,5 +354,43 @@ describe("golden: run-legacy-v01x.json (legacy compat)", () => {
     const baseline = run.decision?.aggregation.per_configuration["baseline"];
     expect(baseline).toBeDefined();
     expect(baseline?.pass_rate).toBe(1.0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// RunRecord: column-level environments and setup_failed (GRO-1292)
+// ---------------------------------------------------------------------------
+
+describe("golden: run-environments.json", () => {
+  const raw = loadGolden("run-environments.json");
+
+  it("parses without error and strips no top-level field", () => {
+    const parsed = RunSchema.parse(raw);
+    assertNoStrippedKeys(raw, parsed);
+  });
+
+  it("snapshot records the environment per column and task", () => {
+    const run = RunSchema.parse(raw);
+    const environments = run.same_start_snapshot?.environments ?? {};
+    expect(environments["a"]?.["task-subject"]?.network_policy).toBe("full");
+    expect(environments["b"]?.["task-subject"]?.network_policy).toBe("none");
+    expect(environments["b"]?.["task-subject"]?.resource_limits).toEqual({ memory_mb: 2048, cpu_cores: 2 });
+  });
+
+  it("a setup failure keeps its own failure_mode", () => {
+    const run = RunSchema.parse(raw);
+    const failed = run.results.find((r) => r.configuration_id === "b");
+    expect(failed?.failure_mode).toBe("setup_failed");
+    expect(run.results.find((r) => r.configuration_id === "a")?.failure_mode).toBeNull();
+  });
+});
+
+describe("golden: project-draft-environments.json", () => {
+  it("keeps the column environment through the draft schema", () => {
+    const raw = loadGolden("project-draft-environments.json");
+    const parsed = ProjectDraftSchema.parse(raw);
+    const byId = Object.fromEntries(parsed.configurations.map((c) => [c.id, c]));
+    expect(byId["open"]?.environment?.network_policy).toBe("full");
+    expect(byId["closed"]?.environment?.resource_limits?.memory_mb).toBe(2048);
   });
 });

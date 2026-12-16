@@ -50,13 +50,15 @@ micro-eval serve --port 3000
 
 | 页面 | 描述 |
 |---|---|
-| `/` | 服务器仪表盘——workspace 网格与队列状态（服务器模式首页） |
+| `/` | 快速比较表单——为 A/B 两侧各选一个 skill（或"不挂"）、写一个 prompt、可选跑 3 次、按 Run（服务器模式首页；见[快速比较](/zh/guide/quick-compare)） |
 | `/workspaces` | 所有 workspace（活跃与已归档） |
 | `/workspaces/new` | 创建 workspace 表单（从模板或空白创建） |
 | `/workspace/[id]` | Workspace 详情及 run 列表 |
+| `/workspace/[id]/jobs/[jobId]` | Job 进度页；快速比较 job（`?then=compare`）完成后自动进入盲评页 |
 | `/workspace/[id]/run/[runId]` | Run 详情（workspace 范围内） |
+| `/workspace/[id]/run/[runId]/compare` | 已完成两列 run 的并排盲评页；全部 pair 投完前隐藏身份 |
 | `/workspace/[id]/run/[runId]/review` | 复盘页（workspace 范围内） |
-| `/workspace/[id]/config` | 查看与编辑 workspace 的 `eval.yaml` |
+| `/workspace/[id]/config` | 查看与编辑 workspace 的 `eval.yaml`（`?tab=configurations|tasks|advanced`） |
 | `/templates` | 模板浏览器（共享只读模板库） |
 | `/templates/[id]` | 模板详情 |
 | `/queue` | 队列仪表盘——正在运行、排队中及近期完成的任务 |
@@ -112,6 +114,8 @@ Browser → Next.js API route → .micro-eval/runs/<id>/*.json
 
 比较 run 会显示 candidate 相对 baseline、配置的 task 级阈值，以及每个 task 的通过率、delta、方向、样本数和 caveat。
 
+徽章下方的**不同的维度**列出两列之间哪些配置维度（harness、model、参数、subject、environment）不同。`not_comparable` 的 run 会解释原因：不止一个维度不同，且没有全部声明在 `evaluation.tested_dimensions` 里。在分项可比性之前记录的 run 会显示一条说明，表示只做了同起点检查。盲评页显示同样的面板，但要等最后一次投票揭示两列之后才出现。
+
 徽章旁展示已持久化的**置信度**。当前自动决策始终使用 `low`；UI 不会根据分数方差或重复次数推断置信度。
 
 #### Caveats 面板
@@ -145,6 +149,9 @@ Browser → Next.js API route → .micro-eval/runs/<id>/*.json
 |---|---|---|
 | Score | 0–1 的数值 | 追加到该单元格的 evidence 列表中 |
 | Comment | 自由文本 | 原文存储在 `evaluation.json` 中 |
+| Failure tags | 逗号分隔的标识符 | 可选，最多 10 个，只能用 `a-z 0-9 _ -`，每个最长 40 个字符。补全建议来自本项目已用过的标签。所有位置都按纯文本显示 |
+
+之后 run 页面的对比表会在每列表头下方显示：在已评审的单元格中，每种标签各出现在几个单元格上（每个单元格只计最后一次人工评审）。盲评页面左右两侧各有一个标签输入框，标签记录在对应单元格的人工评审结果上。这些计数只用于展示，不会改变结论。
 
 提交后会在服务端触发决策重新计算。判定徽章将在下次页面加载时更新。
 
@@ -172,14 +179,14 @@ Browser → Next.js API route → .micro-eval/runs/<id>/*.json
 
 #### 成本面板
 
-从 Langfuse trace 数据（如有）聚合的各配置成本指标：
+各配置的成本，取每个 cell 优先级最高的来源：先是 harness 自己的上报（`claude-code` 列），其次是 Langfuse trace 数据，都没有则显示"Cost data unavailable"。run 有多个配置时，会多一行整次运行合计。
 
-- 总 token 消耗（prompt + completion）
-- 每任务平均成本
-- 各重复次数的成本分布图
+只有部分 cell 有成本时，合计显示为"at least $X (x/y cells)"（至少 $X），不会把部分合计显示成完整值。Claude Code 上报的金额带"Nominal value"（名义值）标注：订阅制下它可能不是账单。盲评对比页在每一侧成本旁显示同样的标注。LLM judge 的成本不计入。
+
+因成本预算而中止的 run，在 run 页面显示“因预算中止”，附预算上限、未执行的 cell 数量和它们的 id。矩阵里从未运行的 task × 配置格子标为“因预算中止”（旧版页面为 “stopped: budget”）。
 
 ::: tip Langfuse 为可选项
-如果未设置 `LANGFUSE_SECRET_KEY`，成本面板将显示"No trace data"占位符。复盘页的其余部分仍完全可用。
+`claude-code` 列不需要 Langfuse。其他列如果未设置 `LANGFUSE_SECRET_KEY`，成本显示为不可用。复盘页的其余部分仍完全可用。
 :::
 
 #### Trace 面板
@@ -202,7 +209,7 @@ Browser → Next.js API route → .micro-eval/runs/<id>/*.json
 |---|---|
 | `pass@k` | 每个任务-配置对在 k 次重复中的通过率 |
 | Median latency | 每次任务执行的墙钟时间中位数 |
-| Total cost | 所有单元格中 Langfuse 上报的 token 成本总和 |
+| Total cost | 已知 cell 成本的合计，带覆盖率（有成本的 cell 数 / 全部 cell 数） |
 
 ---
 

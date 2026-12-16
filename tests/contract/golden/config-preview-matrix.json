@@ -1,0 +1,102 @@
+{
+  "schema_version": "1.0",
+  "valid": true,
+  "errors": [],
+  "warnings": [],
+  "baseline_id": "default",
+  "columns": [
+    {
+      "id": "default",
+      "harness": "claude-code",
+      "model": null,
+      "params": {
+        "max_turns": 5,
+        "permission_mode": "acceptEdits",
+        "allowed_tools": []
+      },
+      "argv": [
+        "claude",
+        "-p",
+        "--setting-sources",
+        "project",
+        "--output-format",
+        "json",
+        "--permission-mode",
+        "acceptEdits",
+        "--max-turns",
+        "5"
+      ],
+      "differing_dimensions": null,
+      "environment": {
+        "isolation_level": {
+          "value": "logical",
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "trust_level": {
+          "value": "trusted",
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "network_policy": {
+          "value": null,
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "resource_limits": {
+          "value": {},
+          "source": "builtin",
+          "varies_by_task": false
+        }
+      }
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "harness": "claude-code",
+      "model": "claude-sonnet-5-5",
+      "params": {
+        "max_turns": 5,
+        "permission_mode": "acceptEdits",
+        "allowed_tools": []
+      },
+      "argv": [
+        "claude",
+        "-p",
+        "--setting-sources",
+        "project",
+        "--output-format",
+        "json",
+        "--model=claude-sonnet-5-5",
+        "--permission-mode",
+        "acceptEdits",
+        "--max-turns",
+        "5"
+      ],
+      "differing_dimensions": [
+        "model"
+      ],
+      "environment": {
+        "isolation_level": {
+          "value": "logical",
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "trust_level": {
+          "value": "trusted",
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "network_policy": {
+          "value": null,
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "resource_limits": {
+          "value": {},
+          "source": "builtin",
+          "varies_by_task": false
+        }
+      }
+    }
+  ]
+}

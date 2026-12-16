@@ -10,7 +10,8 @@ import selectors
 import shutil
 import stat
 import subprocess
-from pathlib import Path
+import tempfile
+from pathlib import Path, PurePosixPath
 
 from micro_eval.engine.command import resolve_command_argv
 from micro_eval.engine.git_refs import GitRefResolutionError, resolve_commit
@@ -137,11 +138,14 @@ class GitWorktreeProvider:
         from micro_eval.engine.agent_bridge import SubprocessBridge
 
         output = Path(handle.metadata["output_path"])
+        replacements = {
+            "{output_dir}": str(output), "{output_file}": str(output / "output.txt"),
+            "{input_file}": str(output / "input.txt"),
+        }
+        if "subject_file" in handle.metadata:
+            replacements["{subject_file}"] = handle.metadata["subject_file"]
         resolved_agent = agent.model_copy(update={"command": resolve_command_argv(
-            agent.command, replacements={
-                "{output_dir}": str(output), "{output_file}": str(output / "output.txt"),
-                "{input_file}": str(output / "input.txt"),
-            },
+            agent.command, replacements=replacements,
         )})
         return SubprocessBridge(
             agent=resolved_agent, cwd=handle.workspace_path, env=env, turn_timeout_s=turn_timeout_s,
@@ -201,8 +205,55 @@ class GitWorktreeProvider:
                 return
             except (subprocess.CalledProcessError, FileNotFoundError):
                 pass
-        if handle.workspace_path.exists():
+        # Fallback: `git worktree remove` failed or git is unavailable. Only
+        # ever delete inside the workspaces root this provider creates under.
+        if handle.workspace_path.exists() or handle.workspace_path.is_symlink():
+            self._assert_removable(handle.workspace_path)
             shutil.rmtree(handle.workspace_path)
+        if handle.source_repo is not None:
+            # Drop the stale `.git/worktrees/<name>` registration left behind
+            # when `worktree remove` failed; best effort, never raises.
+            try:
+                subprocess.run(
+                    ["git", "worktree", "prune"],
+                    cwd=handle.source_repo,
+                    capture_output=True,
+                    check=False,
+                )
+            except OSError:
+                pass
+
+    def _assert_removable(self, path: Path) -> None:
+        """Refuse recursive deletion of anything outside the workspaces root.
+
+        The check is lexical on the unresolved path and also rejects any
+        symlinked component from ``.micro-eval`` downward, so a replaced
+        ancestor cannot redirect the deletion to another directory.
+        """
+        base = self._project_root / ".micro-eval"
+        root = base / "workspaces"
+        if ".." in path.parts or self._project_root.resolve() != self._project_root:
+            # `..` can hide a symlink component; a project root (or ancestor)
+            # that no longer resolves to itself was replaced after creation.
+            raise WorkspaceProviderError(f"Refusing to delete an unverifiable path: {path}")
+        normalized = Path(os.path.normpath(path))
+        try:
+            relative = normalized.relative_to(root)
+        except ValueError:
+            relative = None
+        if relative is None or not relative.parts:
+            raise WorkspaceProviderError(
+                f"Refusing to delete a path outside the workspaces root: {path}"
+            )
+        if base.is_symlink():
+            raise WorkspaceProviderError(f"Refusing to delete through a symlinked path component: {base}")
+        current = base
+        for part in (Path("workspaces"), *[Path(p) for p in relative.parts]):
+            current = current / part
+            if current.is_symlink():
+                raise WorkspaceProviderError(
+                    f"Refusing to delete through a symlinked path component: {current}"
+                )
 
     def _resolve_source_path(self, path_value: str | None) -> Path:
         source = Path(path_value) if path_value else self._project_root
@@ -290,7 +341,20 @@ class GitWorktreeProvider:
         self, handle: WorkspaceHandle, byte_limit: int, warnings: list[str]
     ) -> WorkspaceObservation:
         excluded_paths, tracked_complete = self._tracked_exclusions(handle, byte_limit, warnings)
+        # A mounted subject is engine input, not an agent change: keep it out
+        # of both the tracked diff and the untracked listing (GRO-1062 §4.4).
+        mount_path = handle.metadata.get("subject_mount_path")
+        if mount_path:
+            excluded_paths.append(mount_path)
+        # A mounted ``instructions`` subject is the baseline for its own path:
+        # the replacement is engine input, so that one path is diffed against
+        # the mounted bytes below instead of against the base commit.
+        baseline = handle.subject_baseline
+        if baseline is not None:
+            excluded_paths.append(baseline[0])
         pathspecs = [".", *(f":(exclude,literal){path}" for path in excluded_paths)]
+        untracked_argv = ["git", "ls-files", "--others", "--exclude-standard", "-z", "--"]
+        untracked_argv.extend(f":(exclude,literal){path}" for path in excluded_paths)
         base_commit = handle.metadata.get("source_commit", "HEAD")
         if tracked_complete:
             tracked_code, tracked_bytes, tracked_truncated = _run_capped(
@@ -339,7 +403,7 @@ class GitWorktreeProvider:
                 warnings.append("tracked_change_listing_truncated")
 
         _, listing, listing_truncated = _run_capped(
-            ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+            untracked_argv,
             cwd=handle.workspace_path,
             byte_limit=byte_limit,
         )
@@ -396,6 +460,18 @@ class GitWorktreeProvider:
                 continue
             diff_bytes.extend(generated)
             remaining -= len(generated)
+
+        if baseline is not None:
+            remaining = max(0, byte_limit - len(diff_bytes))
+            generated, baseline_truncated = _baseline_diff(
+                handle.workspace_path, baseline, remaining=remaining,
+                read_limit=len(baseline[1]) + byte_limit, warnings=warnings,
+            )
+            if baseline_truncated:
+                warnings.append("diff_truncated")
+                diff_truncated = True
+            elif generated is not None:
+                diff_bytes.extend(generated)
 
         if len(diff_bytes) > byte_limit:
             # This is defensive: every append above is bounded, but the final
@@ -570,6 +646,10 @@ class WorkspaceProviderError(Exception):
     """Raised when a workspace provider operation fails."""
 
 
+class WorkspaceEntryExistsError(WorkspaceProviderError):
+    """An exclusive workspace entry could not be created: it already exists."""
+
+
 def _assert_within_root(source: Path, root: Path) -> None:
     try:
         source.relative_to(root)
@@ -604,12 +684,15 @@ def _resolve_git_commit(repo: Path, ref: str | None) -> str:
         raise WorkspaceProviderError(str(exc)) from exc
 
 
-def _run_capped(argv: list[str], *, cwd: Path, byte_limit: int) -> tuple[int, bytes, bool]:
+def _run_capped(
+    argv: list[str], *, cwd: Path, byte_limit: int, env: dict[str, str] | None = None,
+) -> tuple[int, bytes, bool]:
     """Run a command while retaining at most *byte_limit* bytes of output."""
     try:
         proc = subprocess.Popen(
             argv,
             cwd=cwd,
+            env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
@@ -663,6 +746,177 @@ def _safe_untracked_path(root: Path, relative: str, warnings: list[str]) -> Path
     except (OSError, ValueError):
         warnings.append("untracked_path_rejected")
         return None
+
+
+# Git file modes of the baseline tree entries; the mount writes mode 0600.
+_GIT_MODE_FILE = "100644"
+_GIT_MODE_EXECUTABLE = "100755"
+
+
+def _baseline_diff(
+    root: Path, baseline: tuple[str, bytes], *, remaining: int, read_limit: int,
+    warnings: list[str],
+) -> tuple[bytes | None, bool]:
+    """Git patch of one path against its mounted baseline bytes.
+
+    Returns ``(patch, truncated)``; ``patch`` is ``None`` when there is no
+    reportable change. The live file is read through an ``O_NOFOLLOW`` fd
+    chain and identity-checked after open, so a symlink swapped in at any
+    point is never followed. A symlink or special entry left by the agent is
+    skipped with a warning, like any other unsafe tracked path.
+
+    The patch itself comes from ``git diff-tree`` over two one-entry trees
+    built in a throwaway bare repository, so content, mode changes, deletion
+    and missing final newlines use git's own patch format, and nothing is
+    written to the source repository's object store.
+    """
+    relative, base = baseline
+    current = _read_baseline_target(root, relative, read_limit, warnings)
+    if current is _TOO_LARGE:
+        return None, True
+    if current is _UNSAFE:
+        return None, False
+    if current == (base, _GIT_MODE_FILE):
+        return None, False
+    # Check the whole content: git only scans a prefix for NUL bytes, so a
+    # binary body past that window would otherwise become a text patch.
+    if _looks_binary_file(base) or (current is not None and _looks_binary_file(current[0])):
+        warnings.append("tracked_binary_skipped")
+        return None, False
+    scratch = Path(tempfile.mkdtemp(prefix="micro-eval-baseline-diff-"))
+    try:
+        git_dir = scratch / "repo.git"
+        env = {
+            key: value for key, value in os.environ.items() if not key.startswith("GIT_")
+        }
+        env.update({"GIT_DIR": str(git_dir), "GIT_CONFIG_NOSYSTEM": "1"})
+        try:
+            subprocess.run(
+                ["git", "init", "--bare", "-q", str(git_dir)],
+                cwd=scratch, env=env, check=True, capture_output=True, timeout=60,
+            )
+            base_tree = _scratch_tree(scratch, env, relative, (base, _GIT_MODE_FILE))
+            new_tree = _scratch_tree(scratch, env, relative, current)
+        except (OSError, subprocess.SubprocessError):
+            warnings.append("observation_unavailable")
+            return None, False
+        code, patch, truncated = _run_capped(
+            [
+                "git", "diff-tree", "-p", "--no-color", "--no-ext-diff", "--no-textconv",
+                base_tree, new_tree,
+            ],
+            cwd=scratch, byte_limit=remaining, env=env,
+        )
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    if truncated:
+        return None, True
+    if code != 0:
+        warnings.append("observation_unavailable")
+        return None, False
+    if b"\nBinary files " in b"\n" + patch:
+        warnings.append("tracked_binary_skipped")
+    return (patch or None), False
+
+
+_UNSAFE = object()
+_TOO_LARGE = object()
+
+
+def _read_baseline_target(
+    root: Path, relative: str, read_limit: int, warnings: list[str]
+) -> tuple[bytes, str] | None | object:
+    """Read ``root/relative`` without following links.
+
+    Returns ``(bytes, git_mode)``, ``None`` when the file is gone, or
+    ``_UNSAFE`` (with a warning) for a symlink, special, hard-linked or
+    unreadable entry, or ``_TOO_LARGE`` when it cannot fit in the diff cap.
+    """
+    from micro_eval.engine.providers.remote_files import open_dir_chain
+
+    parts = PurePosixPath(relative).parts
+    try:
+        fd = open_dir_chain(root)
+    except WorkspaceProviderError:
+        warnings.append("untracked_file_unavailable")
+        return _UNSAFE
+    try:
+        for part in parts[:-1]:
+            try:
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except FileNotFoundError:
+                return None
+            except OSError:
+                warnings.append("tracked_special_file_skipped")
+                return _UNSAFE
+            os.close(fd)
+            fd = child
+        name = parts[-1]
+        try:
+            before = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            warnings.append("untracked_file_unavailable")
+            return _UNSAFE
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink > 1:
+            warnings.append("tracked_special_file_skipped")
+            return _UNSAFE
+        if before.st_size > read_limit:
+            return _TOO_LARGE
+        try:
+            file_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        except OSError:
+            # ELOOP: swapped for a symlink after the stat; never followed.
+            warnings.append("tracked_special_file_skipped")
+            return _UNSAFE
+        with os.fdopen(file_fd, "rb") as stream:
+            opened = os.fstat(stream.fileno())
+            if (
+                (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino)
+                or not stat.S_ISREG(opened.st_mode)
+                or opened.st_nlink > 1
+            ):
+                warnings.append("tracked_special_file_skipped")
+                return _UNSAFE
+            data = stream.read(read_limit + 1)
+        if len(data) > read_limit:
+            return _TOO_LARGE
+        # Git records only the owner execute bit.
+        mode = _GIT_MODE_EXECUTABLE if opened.st_mode & stat.S_IXUSR else _GIT_MODE_FILE
+        return data, mode
+    finally:
+        os.close(fd)
+
+
+def _scratch_tree(
+    scratch: Path, env: dict[str, str], relative: str, entry: tuple[bytes, str] | None
+) -> str:
+    """Write a tree holding only ``relative`` (or nothing) to the scratch repo.
+
+    ``relative`` may be nested (``docs/AGENT.md``): git trees hold one path
+    segment per entry, so the blob goes under the last segment and each parent
+    segment wraps the tree below it, innermost first.
+    """
+
+    def mktree(listing: bytes) -> str:
+        return subprocess.run(
+            ["git", "mktree"],
+            cwd=scratch, env=env, input=listing, check=True, capture_output=True, timeout=60,
+        ).stdout.decode("ascii").strip()
+
+    if entry is None:
+        return mktree(b"")
+    data, mode = entry
+    blob = subprocess.run(
+        ["git", "hash-object", "-w", "--no-filters", "--stdin"],
+        cwd=scratch, env=env, input=data, check=True, capture_output=True, timeout=60,
+    ).stdout.decode("ascii").strip()
+    *parents, leaf = relative.split("/")
+    tree = mktree(f"{mode} blob {blob}\t{leaf}\n".encode())
+    for segment in reversed(parents):
+        tree = mktree(f"040000 tree {tree}\t{segment}\n".encode())
+    return tree
 
 
 def _read_file_capped(path: Path, byte_limit: int) -> bytes | None:

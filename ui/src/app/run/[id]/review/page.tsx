@@ -33,7 +33,7 @@ export default async function ReviewPage({ params }: PageProps) {
       <DecisionSummary run={run} />
       <CaveatBanner run={run} />
       <div className="grid gap-6 xl:grid-cols-[1.2fr_1fr]">
-        <MatrixHeatmap runId={run.id} tasks={run.tasks} configurations={run.configurations} results={run.results} />
+        <MatrixHeatmap runId={run.id} tasks={run.tasks} configurations={run.configurations} results={run.results} stoppedByBudget={run.stop_reason === "budget_exceeded"} />
         <CostPanel decision={run.decision} />
       </div>
       <CellDetail run={run} />

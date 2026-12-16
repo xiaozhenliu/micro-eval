@@ -1,0 +1,374 @@
+{
+  "schema_version": "1.0",
+  "id": "run-budget-stopped",
+  "project_name": "decision-equivalence",
+  "status": "partial",
+  "created_at": "2026-06-14T00:00:00+00:00",
+  "completed_at": "2026-06-14T00:01:00+00:00",
+  "failure_reason": null,
+  "stop_reason": "budget_exceeded",
+  "output_dir": ".micro-eval/runs",
+  "config_hash": "config-hash-eq",
+  "tasks": [
+    "task-eq"
+  ],
+  "configurations": [
+    "baseline",
+    "candidate"
+  ],
+  "cells": [
+    "cell-1",
+    "cell-2",
+    "cell-3",
+    "cell-4",
+    "cell-5",
+    "cell-6"
+  ],
+  "results": [
+    {
+      "schema_version": "1.0",
+      "cell_id": "cell-1",
+      "run_id": "run-budget-stopped",
+      "task_id": "task-eq",
+      "configuration_id": "baseline",
+      "configuration_name": "Baseline",
+      "repetition": 1,
+      "status": "pass",
+      "score": 1.0,
+      "pass_fail": "pass",
+      "output_summary": "pass",
+      "stdout_summary": "pass",
+      "stderr_summary": "",
+      "exit_code": 0,
+      "latency_s": 0.1,
+      "failure_mode": null,
+      "stdout_truncated": false,
+      "stderr_truncated": false,
+      "output_truncated": false,
+      "artifact_refs": [],
+      "evidence_refs": [
+        "cell-1::evidence::process"
+      ],
+      "evaluation_refs": [
+        "cell-1::validator::eq"
+      ],
+      "trace_refs": [
+        "process:cell-1"
+      ],
+      "cell_snapshot": null,
+      "snapshot_gate_result": null,
+      "subject_mount": null,
+      "conversation_turns": 0,
+      "conversation_ref": null
+    },
+    {
+      "schema_version": "1.0",
+      "cell_id": "cell-2",
+      "run_id": "run-budget-stopped",
+      "task_id": "task-eq",
+      "configuration_id": "candidate",
+      "configuration_name": "Candidate",
+      "repetition": 1,
+      "status": "pass",
+      "score": 1.0,
+      "pass_fail": "pass",
+      "output_summary": "pass",
+      "stdout_summary": "pass",
+      "stderr_summary": "",
+      "exit_code": 0,
+      "latency_s": 0.1,
+      "failure_mode": null,
+      "stdout_truncated": false,
+      "stderr_truncated": false,
+      "output_truncated": false,
+      "artifact_refs": [],
+      "evidence_refs": [
+        "cell-2::evidence::process"
+      ],
+      "evaluation_refs": [
+        "cell-2::validator::eq"
+      ],
+      "trace_refs": [
+        "process:cell-2"
+      ],
+      "cell_snapshot": null,
+      "snapshot_gate_result": null,
+      "subject_mount": null,
+      "conversation_turns": 0,
+      "conversation_ref": null
+    },
+    {
+      "schema_version": "1.0",
+      "cell_id": "cell-3",
+      "run_id": "run-budget-stopped",
+      "task_id": "task-eq",
+      "configuration_id": "baseline",
+      "configuration_name": "Baseline",
+      "repetition": 2,
+      "status": "pass",
+      "score": 1.0,
+      "pass_fail": "pass",
+      "output_summary": "pass",
+      "stdout_summary": "pass",
+      "stderr_summary": "",
+      "exit_code": 0,
+      "latency_s": 0.1,
+      "failure_mode": null,
+      "stdout_truncated": false,
+      "stderr_truncated": false,
+      "output_truncated": false,
+      "artifact_refs": [],
+      "evidence_refs": [
+        "cell-3::evidence::process"
+      ],
+      "evaluation_refs": [
+        "cell-3::validator::eq"
+      ],
+      "trace_refs": [
+        "process:cell-3"
+      ],
+      "cell_snapshot": null,
+      "snapshot_gate_result": null,
+      "subject_mount": null,
+      "conversation_turns": 0,
+      "conversation_ref": null
+    }
+  ],
+  "execution_order": [
+    "cell-1",
+    "cell-2",
+    "cell-3"
+  ],
+  "execution_seed": null,
+  "migration_warnings": [],
+  "same_start_snapshot": {
+    "schema_version": "1.0",
+    "workspace_type": "blank",
+    "git_commit": null,
+    "dirty": null,
+    "config_hash": "config-hash-eq",
+    "configuration_digests": {
+      "baseline": "digest-b",
+      "candidate": "digest-c"
+    },
+    "task_revisions": {
+      "task-eq": "revision-eq"
+    },
+    "python_version": "3.11.0",
+    "setup_commands_digest": null,
+    "guardrails_digest": "guardrails-eq",
+    "sandbox_resource_limits": null,
+    "workspace_map": null,
+    "sandbox_policy": null,
+    "network_policy": null,
+    "environments": {},
+    "toolchain_fingerprint": null,
+    "fixture_digests": {},
+    "subjects": {},
+    "dimension_digests": {
+      "baseline": {
+        "harness": "11332d2320497048fee7077178f878a0c61659a09b68e4d0aec183ed149595a8",
+        "model": "2c68f21a6e2c7fab9ec496809b43ef8b613e586b0ebb0b90e69aba3748f51812",
+        "params": "4c466d84f0e220ad4b4b132d8666c866f9b15a2afa65a16166e52b962e2975da",
+        "subject": "6cfb227cf2a2b140b6384f363e7f10cae24d5e4e4ac91734023a38fabaa22d0b",
+        "environment": "be06d93a3bc843554bafc174c2b2e545dd516ff4f23d88a44434862badd5019e"
+      },
+      "candidate": {
+        "harness": "11332d2320497048fee7077178f878a0c61659a09b68e4d0aec183ed149595a8",
+        "model": "2c68f21a6e2c7fab9ec496809b43ef8b613e586b0ebb0b90e69aba3748f51812",
+        "params": "4c466d84f0e220ad4b4b132d8666c866f9b15a2afa65a16166e52b962e2975da",
+        "subject": "dcd860f9d8e9a06f22f53cd2ea3804f3e81cd41d0cb5d35900759052f6a82ce6",
+        "environment": "be06d93a3bc843554bafc174c2b2e545dd516ff4f23d88a44434862badd5019e"
+      }
+    },
+    "timestamp": "2026-06-14T00:00:00+00:00",
+    "caveats": [
+      "example same-start caveat"
+    ]
+  },
+  "replay_canonical": null,
+  "artifacts": [],
+  "evidence": [],
+  "traces": [
+    {
+      "schema_version": "1.0",
+      "trace_id": "cell-1",
+      "provider": "process",
+      "external_url": null,
+      "cost": {
+        "schema_version": "1.0",
+        "amount": 0.4,
+        "currency": "USD",
+        "source": "agent_reported",
+        "reporter": "claude-code",
+        "covered_cells": null,
+        "total_cells": null
+      },
+      "cost_sources": [],
+      "summary": {}
+    },
+    {
+      "schema_version": "1.0",
+      "trace_id": "cell-2",
+      "provider": "process",
+      "external_url": null,
+      "cost": {
+        "schema_version": "1.0",
+        "amount": 0.4,
+        "currency": "USD",
+        "source": "agent_reported",
+        "reporter": "claude-code",
+        "covered_cells": null,
+        "total_cells": null
+      },
+      "cost_sources": [],
+      "summary": {}
+    },
+    {
+      "schema_version": "1.0",
+      "trace_id": "cell-3",
+      "provider": "process",
+      "external_url": null,
+      "cost": {
+        "schema_version": "1.0",
+        "amount": 0.4,
+        "currency": "USD",
+        "source": "agent_reported",
+        "reporter": "claude-code",
+        "covered_cells": null,
+        "total_cells": null
+      },
+      "cost_sources": [],
+      "summary": {}
+    }
+  ],
+  "evaluations": [],
+  "decision": {
+    "schema_version": "1.0",
+    "decision_report_id": "run-budget-stopped::decision::20260930T000000",
+    "verdict": "inconclusive",
+    "confidence": "low",
+    "evaluation_refs": [
+      "cell-1::validator::eq",
+      "cell-2::validator::eq",
+      "cell-3::validator::eq"
+    ],
+    "evidence_refs": [
+      "cell-1::evidence::process",
+      "cell-2::evidence::process",
+      "cell-3::evidence::process"
+    ],
+    "caveats": [
+      "example same-start caveat",
+      "budget_exceeded: 3/6 cells not executed",
+      "budget_exceeded: not executed cells: cell-4, cell-5, cell-6"
+    ],
+    "aggregation": {
+      "schema_version": "1.0",
+      "per_configuration": {
+        "baseline": {
+          "schema_version": "1.0",
+          "n_cells": 2,
+          "n_successful": 2,
+          "pass_rate": 1.0,
+          "pass_at_k": {
+            "1": 1.0,
+            "2": 1.0
+          },
+          "pass_hat_k": {
+            "1": 1.0,
+            "2": 1.0
+          },
+          "mean_latency_ms": 100.0,
+          "median_latency_ms": 100.0,
+          "total_cost": {
+            "schema_version": "1.0",
+            "amount": 0.8,
+            "currency": "USD",
+            "source": "agent_reported",
+            "reporter": "claude-code",
+            "covered_cells": 2,
+            "total_cells": 2
+          },
+          "denominator_policy": "include_failed",
+          "caveats": [
+            "low_sample"
+          ]
+        },
+        "candidate": {
+          "schema_version": "1.0",
+          "n_cells": 1,
+          "n_successful": 1,
+          "pass_rate": 1.0,
+          "pass_at_k": {
+            "1": 1.0
+          },
+          "pass_hat_k": {
+            "1": 1.0
+          },
+          "mean_latency_ms": 100.0,
+          "median_latency_ms": 100.0,
+          "total_cost": {
+            "schema_version": "1.0",
+            "amount": 0.4,
+            "currency": "USD",
+            "source": "agent_reported",
+            "reporter": "claude-code",
+            "covered_cells": 1,
+            "total_cells": 1
+          },
+          "denominator_policy": "include_failed",
+          "caveats": [
+            "low_sample"
+          ]
+        }
+      },
+      "total_cost": {
+        "schema_version": "1.0",
+        "amount": 1.2,
+        "currency": "USD",
+        "source": "agent_reported",
+        "reporter": "claude-code",
+        "covered_cells": 3,
+        "total_cells": 3
+      }
+    },
+    "comparison": null,
+    "timestamp": "20260930T000000",
+    "recommended_action": "raise budget_usd or remove cells, then re-run; a run stopped by its budget cannot establish a comparison",
+    "created_at": "20260930T000000",
+    "comparability": {
+      "schema_version": "1.0",
+      "status": "comparable",
+      "differing_dimensions": [
+        "subject"
+      ],
+      "tested_dimensions": null
+    }
+  },
+  "configuration_roles": {
+    "baseline": "baseline",
+    "candidate": "candidate"
+  },
+  "evaluation_contract": {
+    "schema_version": "1.0",
+    "comparison_subject": null,
+    "task_set_version": "",
+    "success_criteria": [],
+    "budget": {
+      "schema_version": "1.0",
+      "budget_usd": 1.0
+    },
+    "decision_threshold": 0.1,
+    "inconclusive_policy": "warn",
+    "min_repetitions": 1,
+    "required_evaluators": [
+      "validator"
+    ],
+    "denominator_policy": "include_failed",
+    "tested_dimensions": []
+  },
+  "denominator_policy": "include_failed",
+  "owner": null,
+  "server_context": null
+}

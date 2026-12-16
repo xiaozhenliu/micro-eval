@@ -234,6 +234,25 @@ def test_network_requested_is_bound_to_create_policy(remote, policy):
     provider.cleanup(handle)
 
 
+def test_resource_limits_reach_modal_and_are_refused_by_e2b(remote):
+    provider, _, sandboxes, _ = remote
+    limits = {"memory_mb": 1024, "cpu_cores": 2.0}
+    if provider.name == "e2b":
+        # E2B has no limit enforcement here: refused before any sandbox exists.
+        with pytest.raises(WorkspaceProviderError, match="cannot enforce"):
+            provider.create(WorkspaceSpec(), cell_id="cell", run_id="run", resource_limits=limits)
+        assert not sandboxes
+        return
+    handle = provider.create(WorkspaceSpec(), cell_id="cell", run_id="run", resource_limits=limits)
+    assert sandboxes[0].settings["memory"] == 1024
+    assert sandboxes[0].settings["cpu"] == 2.0
+    provider.cleanup(handle)
+    # No declared limit: nothing is forwarded.
+    handle = provider.create(WorkspaceSpec(), cell_id="cell2", run_id="run")
+    assert "memory" not in sandboxes[1].settings and "cpu" not in sandboxes[1].settings
+    provider.cleanup(handle)
+
+
 def test_allowlist_fails_before_remote_creation(remote):
     provider, _, sandboxes, _ = remote
     with pytest.raises(WorkspaceProviderError, match="allowlist"):
@@ -512,8 +531,8 @@ def test_actual_adapter_uses_remote_file_io_and_exports_only_redacted_selection(
 def test_missing_sdk_identity_rolls_back_created_sandbox(remote, monkeypatch):
     provider, _, sandboxes, _ = remote
     original = provider._start
-    def missing(policy):
-        sandbox = original(policy)
+    def missing(policy, limits):
+        sandbox = original(policy, limits)
         delattr(sandbox, "sandbox_id" if provider.name == "e2b" else "object_id")
         return sandbox
     monkeypatch.setattr(provider, "_start", missing)
@@ -659,4 +678,101 @@ def test_large_stdin_is_removed_before_early_exit_response(remote):
         "from pathlib import Path;assert not list(Path('.').glob('.micro-eval-input-*'));print('clean')"])
     assert observed.exit_code == 0
     assert observed.stdout == "clean\n"
+    provider.cleanup(handle)
+
+
+# ---------------------------------------------------------------------------
+# Subject mounting into the remote sandbox (GRO-1062)
+# ---------------------------------------------------------------------------
+
+ECHO_SUBJECT_SOURCE = (Path(__file__).parent.parent / "fixtures" / "echo-subject-agent.py").read_text()
+
+
+def _seed_remote_skill(project: Path) -> None:
+    skill = project / "skills" / "marker-skill"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: marker-skill\nversion: \"1.0\"\n---\n\nMARKER: gro-1062-marker-a\n"
+    )
+    (skill / "notes.txt").write_text("note\n")
+
+
+def test_remote_mount_lands_in_sandbox_and_echo_reads_marker(remote):
+    provider, project, sandboxes, _ = remote
+    _seed_remote_skill(project)
+    from micro_eval.engine.subjects import SubjectRoot, mount_subject
+    from micro_eval.models.configuration import SubjectSpec
+
+    handle = provider.create(WorkspaceSpec(type=WorkspaceType.blank), cell_id="cell", run_id="run")
+    context = ExecutionContext(provider, handle)
+
+    async def scenario():
+        mounted = await mount_subject(
+            SubjectSpec(kind="skill", path="skills/marker-skill"),
+            [SubjectRoot("project", project.resolve())],
+            context,
+        )
+        assert mounted.mount_path == ".claude/skills/marker-skill"
+        assert mounted.file_count == 2
+        result = await context.execute(ExecutionRequest(
+            ["python3", "-c", ECHO_SUBJECT_SOURCE], cwd=handle.workspace_path, timeout_s=30,
+        ))
+        return result
+
+    result = asyncio.run(scenario())
+    assert "MOUNTED: .claude/skills/marker-skill/SKILL.md" in result.stdout
+    assert "MARKER: gro-1062-marker-a" in result.stdout
+    skill_md = handle.workspace_path / ".claude" / "skills" / "marker-skill" / "SKILL.md"
+    assert b"MARKER: gro-1062-marker-a" in skill_md.read_bytes()
+    provider.cleanup(handle)
+
+
+def test_remote_mount_refuses_symlinked_claude_directory(remote, tmp_path):
+    provider, project, _, _ = remote
+    _seed_remote_skill(project)
+    from micro_eval.engine.subjects import SubjectError, SubjectRoot, mount_subject
+    from micro_eval.models.configuration import SubjectSpec
+
+    handle = provider.create(WorkspaceSpec(type=WorkspaceType.blank), cell_id="cell", run_id="run")
+    context = ExecutionContext(provider, handle)
+    outside = tmp_path / "outside-remote"
+    outside.mkdir()
+    sentinel = outside / "sentinel.txt"
+    sentinel.write_text("untouched")
+    # The fake sandbox's paths are host paths, so a symlink models a hostile
+    # `.claude` inside the sandbox.
+    os.symlink(outside, handle.workspace_path / ".claude", target_is_directory=True)
+
+    with pytest.raises(SubjectError) as excinfo:
+        asyncio.run(mount_subject(
+            SubjectSpec(kind="skill", path="skills/marker-skill"),
+            [SubjectRoot("project", project.resolve())],
+            context,
+        ))
+    assert excinfo.value.reason == "subject_mount_target_unsafe"
+    assert sentinel.read_text() == "untouched"
+    provider.cleanup(handle)
+
+
+def test_remote_mount_rejects_oversized_single_file(remote, tmp_path):
+    provider, project, _, _ = remote
+    _seed_remote_skill(project)
+    from micro_eval.engine.subjects import SubjectError, SubjectRoot, mount_subject
+    from micro_eval.engine.providers.remote_files import TRANSFER_LIMIT
+    from micro_eval.models.configuration import SubjectSpec
+
+    big = project / "skills" / "marker-skill" / "big.bin"
+    with big.open("wb") as stream:
+        stream.truncate(TRANSFER_LIMIT + 1)
+
+    handle = provider.create(WorkspaceSpec(type=WorkspaceType.blank), cell_id="cell", run_id="run")
+    context = ExecutionContext(provider, handle)
+    with pytest.raises(SubjectError) as excinfo:
+        asyncio.run(mount_subject(
+            SubjectSpec(kind="skill", path="skills/marker-skill"),
+            [SubjectRoot("project", project.resolve())],
+            context,
+        ))
+    assert excinfo.value.reason == "subject_too_large"
+    assert not (handle.workspace_path / ".claude" / "skills" / "marker-skill").exists()
     provider.cleanup(handle)

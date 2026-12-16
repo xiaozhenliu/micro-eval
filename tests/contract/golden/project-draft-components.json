@@ -1,0 +1,170 @@
+{
+  "project_name": "components-fixture",
+  "description": "",
+  "configurations": [
+    {
+      "id": "claude",
+      "name": "claude",
+      "agent": {
+        "name": "claude-code",
+        "command": [
+          "claude",
+          "-p",
+          "--setting-sources",
+          "project",
+          "--output-format",
+          "json",
+          "--model=claude-sonnet-5-5",
+          "--permission-mode",
+          "acceptEdits",
+          "--max-turns",
+          "5",
+          "--allowedTools",
+          "WebSearch,WebFetch"
+        ],
+        "input_mode": "stdin",
+        "output_mode": "stdout",
+        "timeout_s": 120.0,
+        "env": {},
+        "required_secrets": []
+      },
+      "repetitions": 1,
+      "role": null,
+      "skills_profile": {},
+      "parameters": {},
+      "subject": null,
+      "harness": "claude-code",
+      "model": "claude-sonnet-5-5",
+      "params": {
+        "max_turns": 5,
+        "allowed_tools": [
+          "WebSearch",
+          "WebFetch"
+        ]
+      },
+      "environment": null,
+      "mount": null
+    },
+    {
+      "id": "echo",
+      "name": "echo",
+      "agent": {
+        "name": "echo",
+        "command": [
+          "{python}",
+          "-m",
+          "micro_eval.harness.echo_agent"
+        ],
+        "input_mode": "stdin",
+        "output_mode": "stdout",
+        "timeout_s": 300.0,
+        "env": {},
+        "required_secrets": []
+      },
+      "repetitions": 1,
+      "role": null,
+      "skills_profile": {},
+      "parameters": {},
+      "subject": null,
+      "harness": "echo",
+      "model": null,
+      "params": {},
+      "environment": null,
+      "mount": null
+    },
+    {
+      "id": "wrapper",
+      "name": "wrapper",
+      "agent": {
+        "name": "wrapper",
+        "command": [
+          "python",
+          "run-agent.py",
+          "{subject_file}"
+        ],
+        "input_mode": "stdin",
+        "output_mode": "stdout",
+        "timeout_s": 300.0,
+        "env": {},
+        "required_secrets": []
+      },
+      "repetitions": 1,
+      "role": null,
+      "skills_profile": {},
+      "parameters": {},
+      "subject": {
+        "kind": "prompt",
+        "root": "project",
+        "path": "subjects/tone.md",
+        "version": null
+      },
+      "harness": "custom",
+      "model": null,
+      "params": {},
+      "environment": null,
+      "mount": {
+        "skill": {
+          "target_dir": ".agent/skills"
+        },
+        "instructions": {
+          "target_file": "AGENT.md"
+        },
+        "prompt": {}
+      }
+    }
+  ],
+  "configuration_errors": [],
+  "tasks": [
+    {
+      "path": "tasks/hello.yaml",
+      "task": {
+        "id": "hello",
+        "name": "Hello echo",
+        "description": "Verify a local agent can echo stdin.",
+        "input_payload": "Hello, micro-eval!",
+        "expected_output": "Hello, micro-eval!",
+        "rubric": "Output should contain the input exactly.",
+        "expectations": [
+          {
+            "type": "contains",
+            "value": "Hello, micro-eval!",
+            "path": null,
+            "target": null,
+            "stream": "output",
+            "command": null,
+            "argv": null,
+            "cwd": null,
+            "timeout_s": 30.0
+          }
+        ],
+        "workspace": {
+          "type": "blank",
+          "path": null,
+          "ref": null,
+          "files": [],
+          "setup": [],
+          "isolation_level": "logical",
+          "trust_level": "trusted",
+          "network_policy": null,
+          "fixtures": [],
+          "toolchain": null
+        },
+        "business_impact_tier": 3,
+        "tags": [
+          "smoke",
+          "deterministic"
+        ],
+        "revision_id": "f86e01c5a1af681ee120ee7b868439b9923a12a1bde48d44ef265be7693f7694",
+        "scenario": null,
+        "expected_outcome": null,
+        "user_description": null
+      },
+      "error": null
+    }
+  ],
+  "warnings": [],
+  "schema_version": "1.0",
+  "defaults": {
+    "environment": null
+  }
+}

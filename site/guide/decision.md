@@ -36,10 +36,10 @@ The overall verdict follows those task directions after the protection gates pas
 | `regressed` | At least one task regresses and none improve. |
 | `mixed` | Some tasks improve and others regress. |
 | `inconclusive` | All tasks are unchanged, or the comparison requirements are unmet. |
-| `not_comparable` | A cell snapshot gate is not `pass`, or baseline and candidate task sets differ. |
+| `not_comparable` | A cell snapshot gate reports a start mismatch (or `fail`), the two columns ran under different isolation caveats, more than one configuration dimension differs without being declared in `evaluation.tested_dimensions`, or baseline and candidate task sets differ. |
 | `needs_human_review` | The evaluation contract requires a non-validator evaluator. |
 
-A snapshot warning takes precedence over a cancelled-run conclusion. Otherwise, cancelled runs are `inconclusive` and summarize only the completed cells. Adding repetitions cannot repair a missing role, threshold, contract, or snapshot mismatch; inspect the recorded reason before rerunning.
+A snapshot mismatch, differing isolation notes, or too many differing dimensions (see below) take precedence over a cancelled-run conclusion. Otherwise, cancelled runs are `inconclusive` and summarize only the completed cells. Adding repetitions cannot repair a missing role, threshold, contract, or snapshot mismatch; inspect the recorded reason before rerunning.
 
 ## Reading the DecisionReport
 
@@ -77,18 +77,50 @@ The report is stored in `.micro-eval/runs/<run-id>/decision.json` and embedded i
 
 The `comparison.tasks` entries also carry cell, evaluation, evidence, artifact, and trace references. References are identifiers for recorded evidence, not arbitrary filesystem paths. `comparison` may be `null` when the gates prevent a comparison.
 
+## Which Dimensions Differ
+
+Besides the per-cell start check, the decision records how many configuration dimensions differ between the baseline and candidate columns in `decision.comparability`:
+
+```json
+"comparability": {
+  "status": "comparable",
+  "differing_dimensions": ["subject"],
+  "tested_dimensions": null
+}
+```
+
+The dimensions are `harness`, `model`, `params`, `subject` (the mounted skill content) and `environment`. When the two columns use different harnesses, `model` and `params` are folded into one `agent` dimension. Today every column with an `agent.command` is a custom harness: the `harness` digest covers the whole `agent` section (command, env, timeout, input and output mode) and `parameters`, and `model` and `params` are not computed separately. Names, roles and `repetitions` are never dimensions.
+
+| Differing dimensions | Effect |
+|---|---|
+| none | Still decided as usual, with the caveat `no configuration dimension differs; differences reflect run-to-run variance` (an A/A run). |
+| one | Decided as usual. |
+| more than one | `not_comparable` with every differing dimension listed, unless all of them are listed in `evaluation.tested_dimensions`; then the decision is made and a caveat says the multi-dimension comparison is intentional. |
+
+Declare an intentional multi-dimension comparison in `eval.yaml`:
+
+```yaml
+evaluation:
+  tested_dimensions: [agent, subject]
+```
+
+Accepted names are `harness`, `model`, `params`, `agent`, `subject` and `environment`. A declared dimension that did not actually differ only adds a caveat. The status is `legacy` for runs recorded before this feature (no `same_start_snapshot.dimension_digests`): they keep their previous conclusion and get the caveat `run predates per-dimension comparability; only same-start checks applied`. The result is computed only from `run.json`, so voting on a run again never changes it. An unintended sandbox downgrade is not a dimension difference; it is still handled by the isolation rule above. The conclusion card and the blind comparison reveal page show the differing dimensions, and explain why a `not_comparable` run cannot be concluded.
+
 ## Caveats and Confidence
 
 `caveats` is a list of strings. Read it together with each cell's `snapshot_gate_result`; caveats do not apply a numeric confidence score or progressively lower a `high` starting confidence. Current automatic reports always use `low`.
 
 | Recorded condition | Effect |
 |---|---|
-| Snapshot gate warning or mismatch | `not_comparable`; inspect the cell's mismatch fields and caveats. |
+| Snapshot gate mismatch | `not_comparable`; inspect the cell's mismatch fields and caveats. |
+| Snapshot gate warning with caveats only (OS sandbox or remote sandbox notes, cleanup failure) | A normal verdict; the caveats stay in the decision and confidence stays `low`. If the two columns carry different isolation notes (for example only one fell back from `os_policy` to `logical`), the run is `not_comparable`; cleanup failure and other post-run notes never block. |
+| More than one dimension differs and not all are in `evaluation.tested_dimensions` | `not_comparable`; change one dimension at a time, or declare `evaluation.tested_dimensions`. |
 | Missing roles or persisted comparison contract | `inconclusive`; supply explicit roles and rerun with a complete contract. |
 | `decision_threshold_not_set` | `inconclusive`; set a threshold before asking for an automatic winner. |
 | `min_repetitions_not_met:<task>` | `inconclusive`; meet the required count on both sides of that task. |
 | `machine_evidence_missing:<task>` | `inconclusive`; inspect validator/evidence records. |
 | Fewer than three samples on either side | A low-sample caveat; comparison remains possible if `min_repetitions` is met. |
+| `budget_exceeded: N/M cells not executed` | `inconclusive`; the run stopped on `evaluation.budget.budget_usd`. A second caveat lists the not-executed cell ids (at most 20, then "and K more"). A `budget_cost_unknown` caveat says how many executed cells had no known cost, so the budget check may have been low. |
 | `execution_failure_counted:<task>` | Errors or timeouts contributed to the denominator; inspect their artifacts. |
 | Configuration drift or mixed run-level isolation | Retained as context; inspect the actual cell gates before making a direct comparison. |
 

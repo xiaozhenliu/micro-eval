@@ -25,6 +25,9 @@ expectations:
     command: ["{python}", "-m", "micro_eval.tools.verify_protected", "--protected-dir", "tests", "--expected-sha256", "1474cc234334fc2e4a08f07bde4742583d54fc3e83db5f9dadc2fbfb5796b89d"]
     cwd: "csv-quoted-fields"
     timeout_s: 60
+  - type: file_scope
+    readonly_files: ["csv-quoted-fields/tests/**"]
+    allowed_files: ["csv-quoted-fields/csv_quoted_fields.py"]
 workspace:
   type: files
   files:

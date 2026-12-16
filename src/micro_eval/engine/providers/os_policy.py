@@ -3,6 +3,12 @@
 Seatbelt allows host reads; Bubblewrap exposes explicit read-only runtime roots.
 Neither provider promises confidentiality from readable host files. Only the
 current workspace and its dedicated output staging directory are host-writable.
+
+An opt-in sandbox profile (``claude_code_shell``, see ``enable_shell_profile``)
+lets Claude Code's Bash tool run. Measured on macOS Seatbelt (GRO-1236): the
+tool only needs its scratch directory redirected into the cell's private
+output staging area, so the fixed list of extra host-writable paths is empty.
+Linux Bubblewrap was not measured.
 """
 
 from __future__ import annotations
@@ -32,6 +38,76 @@ from micro_eval.engine.providers.git_worktree import (
 )
 from micro_eval.models.environment import WorkspaceObservation
 from micro_eval.models.task import WorkspaceSpec, WorkspaceType
+
+
+# Opt-in sandbox profiles. A caller requests one explicitly through
+# enable_shell_profile(); nothing is derived from user input or the task file.
+SHELL_PROFILE_CLAUDE_CODE = "claude_code_shell"
+# codex-cli (GRO-1295): its CODEX_HOME and HOME already live in the cell's
+# output staging area, which is writable, so no host path is added.
+SHELL_PROFILE_CODEX_CLI = "codex_cli"
+_PROFILE_METADATA_KEY = "sandbox_profile"
+# Extra host-writable paths per profile, fixed in code. Empty on purpose:
+# Claude Code's Bash tool works with host writes limited to the cell workspace
+# and output staging, provided its scratch dir is redirected (see below).
+# ~/.claude is NOT writable; adding a path here widens the sandbox and must be
+# backed by a measurement recorded in the work register.
+_PROFILE_EXTRA_WRITE_PATHS: dict[str, tuple[Path, ...]] = {
+    SHELL_PROFILE_CLAUDE_CODE: (),
+    SHELL_PROFILE_CODEX_CLI: (),
+}
+# Claude Code hardcodes /tmp/claude-<uid> unless this variable moves it; that
+# host path is denied by the sandbox, so point it at the cell's private tmp.
+_PROFILE_TMP_ENV_KEYS: dict[str, tuple[str, ...]] = {
+    SHELL_PROFILE_CLAUDE_CODE: ("CLAUDE_CODE_TMPDIR",),
+    SHELL_PROFILE_CODEX_CLI: (),
+}
+# Extra Seatbelt rules per profile. Measured 2026-10-07 (codex-cli 0.160.0,
+# macOS): without them codex exits at startup with "Failed to synchronize
+# managed preferences" because the sandbox denies read access to the two
+# POSIX shared-memory segments of the macOS preferences service. Both rules
+# are read-only IPC to system preference state; they grant no file read or
+# write beyond the base profile.
+_PROFILE_SEATBELT_RULES: dict[str, str] = {
+    SHELL_PROFILE_CODEX_CLI: (
+        '(allow ipc-posix-shm-read-data (ipc-posix-name-prefix "apple.cfprefs."))\n'
+        '(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))'
+    ),
+}
+
+
+def enable_shell_profile(handle: WorkspaceHandle, profile: str = SHELL_PROFILE_CLAUDE_CODE) -> None:
+    """Explicitly request an opt-in sandbox profile for an os_policy handle."""
+    if profile not in _PROFILE_EXTRA_WRITE_PATHS:
+        raise WorkspaceProviderError(f"unknown OS policy sandbox profile {profile!r}")
+    if handle.isolation_level != IsolationLevel.os_policy:
+        raise WorkspaceProviderError("sandbox profiles require an os_policy workspace")
+    handle.metadata[_PROFILE_METADATA_KEY] = profile
+    handle.metadata["sandbox_extra_writable_paths"] = json.dumps(
+        [str(path) for path in _PROFILE_EXTRA_WRITE_PATHS[profile]]
+    )
+
+
+def local_os_policy_sandbox() -> str | None:
+    """Name of the OS sandbox provider this host can run, or ``None``.
+
+    Same availability rule as the providers (platform plus executable on
+    PATH). Used by callers that must know before a run is queued whether
+    ``os_policy`` would silently degrade to ``logical`` (WorkspaceManager).
+    """
+    for provider in (SeatbeltProvider, BubblewrapProvider):
+        if platform.system() == provider.platform_name and shutil.which(provider.executable) is not None:
+            return provider.provider_name
+    return None
+
+
+def _requested_profile(handle: WorkspaceHandle) -> str | None:
+    profile = handle.metadata.get(_PROFILE_METADATA_KEY)
+    if profile is None:
+        return None
+    if profile not in _PROFILE_EXTRA_WRITE_PATHS:
+        raise WorkspaceProviderError(f"unknown OS policy sandbox profile {profile!r}")
+    return profile
 
 
 class _OsPolicyProvider:
@@ -105,11 +181,25 @@ class _OsPolicyProvider:
         policy = _network_policy(handle.metadata.get("network_policy", "full"))
         output_path = _output_path(handle)
         cwd = request.cwd or handle.workspace_path
-        argv = self._wrap(handle.workspace_path, policy, request.argv, output_path, cwd=cwd)
+        profile = _requested_profile(handle)
+        extra: tuple[Path, ...] = ()
+        if profile is not None:
+            if output_path is None:
+                raise WorkspaceProviderError("sandbox profile requires the cell output staging directory")
+            extra = _PROFILE_EXTRA_WRITE_PATHS[profile]
+            tmp = str(output_path / ".tmp")
+            request = replace(request, env={
+                **(request.env or {}), **{key: tmp for key in _PROFILE_TMP_ENV_KEYS[profile]},
+            })
+        argv = self._wrap(
+            handle.workspace_path, policy, request.argv, output_path, cwd=cwd, extra_write=extra,
+            extra_rules=_PROFILE_SEATBELT_RULES.get(profile or "", ""),
+        )
         return await run_process(replace(request, argv=argv, cwd=cwd))
 
     def _wrap(
         self, workspace: Path, policy: str, argv: list[str], output: Path | None, *, cwd: Path,
+        extra_write: tuple[Path, ...] = (), extra_rules: str = "",
     ) -> list[str]:
         raise NotImplementedError
 
@@ -153,8 +243,12 @@ class SeatbeltProvider(_OsPolicyProvider):
 
     def _wrap(
         self, workspace: Path, policy: str, argv: list[str], output: Path | None, *, cwd: Path,
+        extra_write: tuple[Path, ...] = (), extra_rules: str = "",
     ) -> list[str]:
-        return ["sandbox-exec", "-p", _build_seatbelt_profile(workspace, policy, output), *argv]
+        profile = _build_seatbelt_profile(
+            workspace, policy, output, extra_write_paths=extra_write, extra_rules=extra_rules,
+        )
+        return ["sandbox-exec", "-p", profile, *argv]
 
 
 class BubblewrapProvider(_OsPolicyProvider):
@@ -166,9 +260,12 @@ class BubblewrapProvider(_OsPolicyProvider):
 
     def _wrap(
         self, workspace: Path, policy: str, argv: list[str], output: Path | None, *, cwd: Path,
+        extra_write: tuple[Path, ...] = (), extra_rules: str = "",
     ) -> list[str]:
+        # Seatbelt-only rules; bubblewrap has no equivalent and needs none.
         return _build_bwrap_argv(
             workspace, policy, argv, output, project_root=self._project_root, cwd=cwd,
+            extra_write_paths=extra_write,
         )
 
 
@@ -198,14 +295,18 @@ def _seatbelt_string(path: Path) -> str:
 
 def _build_seatbelt_profile(
     workspace_path: Path, network_policy: str, output_path: Path | None = None,
+    *, extra_write_paths: tuple[Path, ...] = (), extra_rules: str = "",
 ) -> str:
     """Allow host reads, but grant host writes only to these exact subtrees."""
     policy = _network_policy(network_policy)
-    paths = [workspace_path, *([output_path] if output_path is not None else [])]
+    paths = [workspace_path, *([output_path] if output_path is not None else []), *extra_write_paths]
     write_rules = "\n".join(
         f'(allow file-write* (subpath "{_seatbelt_string(path)}"))' for path in paths
     )
     network_rule = "(allow network*)" if policy == "full" else "(deny network*)"
+    # Empty for every profile without extra rules: the default output stays
+    # byte-identical.
+    rules_block = f"\n{extra_rules}" if extra_rules else ""
     return textwrap.dedent(f"""\
         (version 1)
         (deny default)
@@ -217,7 +318,7 @@ def _build_seatbelt_profile(
         {write_rules}
         (allow file-write-data (literal "/dev/null"))
         (allow file-write-data (literal "/dev/dtracehelper"))
-        {network_rule}
+        {network_rule}{rules_block}
     """)
 
 
@@ -249,6 +350,7 @@ def _runtime_roots(project_root: Path | None) -> list[Path]:
 def _build_bwrap_argv(
     workspace_path: Path, network_policy: str, inner_argv: list[str],
     output_path: Path | None = None, *, project_root: Path | None = None, cwd: Path | None = None,
+    extra_write_paths: tuple[Path, ...] = (),
 ) -> list[str]:
     """Mount runtime read-only before the two narrowly writable cell paths."""
     policy = _network_policy(network_policy)
@@ -260,7 +362,7 @@ def _build_bwrap_argv(
     for path in _runtime_roots(project_root):
         argv.extend(["--ro-bind", str(path), str(path)])
     argv.extend(["--proc", "/proc", "--dev", "/dev"])
-    for path in [workspace_path, *([output_path] if output_path is not None else [])]:
+    for path in [workspace_path, *([output_path] if output_path is not None else []), *extra_write_paths]:
         argv.extend(["--bind", str(path), str(path)])
     argv.extend(["--chdir", str(cwd or workspace_path)])
     if policy == "none":

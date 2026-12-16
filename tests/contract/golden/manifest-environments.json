@@ -1,0 +1,42 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run-environments-fixture",
+  "artifacts": [],
+  "evidence": [],
+  "traces": [],
+  "derived_argv": {
+    "open": [
+      "{python}",
+      "-m",
+      "micro_eval.harness.echo_agent"
+    ],
+    "closed": [
+      "{python}",
+      "-m",
+      "micro_eval.harness.echo_agent"
+    ]
+  },
+  "environments": {
+    "open": {
+      "hello": {
+        "schema_version": "1.0",
+        "isolation_level": "logical",
+        "trust_level": "trusted",
+        "network_policy": "full",
+        "resource_limits": {}
+      }
+    },
+    "closed": {
+      "hello": {
+        "schema_version": "1.0",
+        "isolation_level": "container",
+        "trust_level": "untrusted",
+        "network_policy": "none",
+        "resource_limits": {
+          "memory_mb": 2048,
+          "cpu_cores": 2.0
+        }
+      }
+    }
+  }
+}

@@ -223,6 +223,54 @@ async def test_evaluate_cell_conversational_simulator_failure(tmp_path: Path) ->
 
 
 @pytest.mark.asyncio
+async def test_simulator_failure_log_masks_secrets_registered_after_the_bridge_stops(
+    tmp_path: Path, caplog,
+) -> None:
+    """GRO-1295: a token the agent wrote during the turns is masked in the failure log."""
+    cell = _conversational_cell()
+    config = JudgeConfig(enabled=True, provider="deepeval_conversational", turn_timeout_s=2.0)
+    refreshed = "REFRESHED-SIMULATOR-0123456789abcdef"
+    redactor = Redactor({})
+    order: list[str] = []
+    bridge = MagicMock()
+    bridge.start = AsyncMock()
+
+    async def stop():
+        order.append("stop")
+        return 0, ""
+
+    bridge.stop = stop
+
+    def register() -> None:
+        order.append("register")
+        redactor.register("MICRO_EVAL_ISOLATED_CODEX_AUTH", refreshed)
+
+    simulator = MagicMock()
+    simulator.return_value.simulate.side_effect = RuntimeError(f"simulator broke {refreshed}")
+    with patch.dict("sys.modules", {
+        "deepeval.test_case": MagicMock(Turn=MagicMock()),
+        "deepeval.dataset": MagicMock(ConversationalGolden=MagicMock()),
+        "deepeval.simulator": MagicMock(ConversationSimulator=simulator),
+        "deepeval": MagicMock(),
+    }), caplog.at_level("WARNING", logger="micro_eval.evaluation.conversational_judge"):
+        result = await simulate_conversation(
+            cell=cell,
+            config=config,
+            agent=cell.configuration.agent,
+            cwd=tmp_path,
+            env={},
+            redactor=redactor,
+            bridge=bridge,
+            after_bridge_stop=register,
+        )
+
+    assert result is None
+    assert order == ["stop", "register"]
+    assert "ConversationSimulator failed" in caplog.text
+    assert refreshed not in caplog.text
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [None, "bridge_timeout", "callback_timeout", "unexpected_error"])
 async def test_simulation_uses_supplied_provider_bridge_and_redacts_output(tmp_path: Path, failure: str | None) -> None:
     cell = _conversational_cell()

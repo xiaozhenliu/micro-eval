@@ -1,0 +1,86 @@
+# Offline skill comparison: the same skill in two versions, mounted per column.
+#
+# This mirrors what the Team Server quick compare form generates, with two
+# differences that keep the example offline, deterministic, and CI-runnable:
+#   - the agent is the echo harness fixture (workspace/scripts/echo-subject-agent.py,
+#     a byte-identical copy of tests/fixtures/echo-subject-agent.py) instead of
+#     Claude Code, so no model is called;
+#   - the task uses a `files` workspace so the harness script is present in
+#     every cell workspace.
+#
+# `MICRO_EVAL_TEST_HARNESS: echo-subject` marks the columns as test-harness
+# calls: it only silences the "agent command is not claude" validation
+# warning for subject-mounted columns. Real agents must not set it.
+project_name: skill-quick-compare
+description: >
+  Two columns that differ only in the mounted subject: both mount a skill
+  directory named release-notes, column a the v1 content, column b the v2
+  content.
+
+configurations:
+  - id: a
+    name: release-notes-v1
+    role: baseline
+    repetitions: 1
+    agent:
+      name: echo-subject
+      command: ["{python}", "workspace/scripts/echo-subject-agent.py"]
+      input_mode: stdin
+      output_mode: stdout
+      timeout_s: 60
+      env:
+        MICRO_EVAL_TEST_HARNESS: echo-subject
+      required_secrets: []
+    subject:
+      kind: skill
+      root: project
+      path: skills/v1/release-notes
+      version: "1.0"
+  - id: b
+    name: release-notes-v2
+    role: candidate
+    repetitions: 1
+    agent:
+      name: echo-subject
+      command: ["{python}", "workspace/scripts/echo-subject-agent.py"]
+      input_mode: stdin
+      output_mode: stdout
+      timeout_s: 60
+      env:
+        MICRO_EVAL_TEST_HARNESS: echo-subject
+      required_secrets: []
+    subject:
+      kind: skill
+      root: project
+      path: skills/v2/release-notes
+      version: "2.0"
+
+tasks:
+  - tasks/summarize-release.yaml
+output_dir: .micro-eval/runs
+
+guardrails:
+  max_concurrency: 1
+  timeout_s: 60
+  output_cap_bytes: 1048576
+  artifact_cap_bytes: 1048576
+  stop_on_cell_error: false
+
+evaluation:
+  comparison_subject: "release-notes skill v1 vs v2 (offline echo harness)"
+  task_set_version: "skill-quick-compare.v1"
+  success_criteria:
+    - Every cell lists the mounted skill files and prints its version marker.
+  budget: null
+  decision_threshold: 0.5
+  inconclusive_policy: warn
+  min_repetitions: 1
+  required_evaluators: [validator]
+  denominator_policy: include_failed
+
+trace:
+  enabled: true
+  provider: process
+
+judge:
+  enabled: false

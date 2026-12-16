@@ -162,3 +162,49 @@ def test_logical_localhost_positive_control(tmp_path, listener):
     record = asyncio.run(ExecutionKernel(tmp_path).run(plan))
     assert record.results[0].status.value == "pass", record.results[0].model_dump()
     assert record.results[0].output_summary.strip() == "reachable"
+
+
+# ---------------------------------------------------------------------------
+# Subject mount under a real OS policy provider (GRO-1062)
+# ---------------------------------------------------------------------------
+
+
+def test_os_policy_cell_mounts_subject_and_agent_reads_it(tmp_path, os_provider):
+    import shutil
+
+    fixtures = Path(__file__).resolve().parents[1] / "fixtures"
+    marker = fixtures / "subjects" / "marker-skill"
+    (tmp_path / "skills").mkdir(parents=True, exist_ok=True)
+    shutil.copytree(marker, tmp_path / "skills" / "marker-skill")
+    echo_source = (fixtures / "echo-subject-agent.py").read_text(encoding="utf-8")
+
+    from micro_eval.models.configuration import SubjectSpec
+
+    config = ProjectConfigV2(
+        project_name="os-policy-subject",
+        configurations=[
+            ConfigurationSpec(
+                id="mounted", name="Mounted",
+                agent=AgentSpec(name="echo", command=["{python}", "-c", echo_source]),
+                subject=SubjectSpec(kind="skill", path="skills/marker-skill"),
+            ),
+            ConfigurationSpec(
+                id="plain", name="Plain",
+                agent=AgentSpec(name="echo", command=["{python}", "-c", echo_source]),
+            ),
+        ],
+        guardrails=Guardrails(max_concurrency=1),
+    )
+    config.config_hash = "os-policy-subject"
+    task = TaskSpec(
+        id="t", name="T", input_payload="x",
+        workspace=WorkspaceSpec(isolation_level="os_policy"),
+    )
+    plan = build_run_plan(config, [task], project_root=tmp_path)
+    record = asyncio.run(ExecutionKernel(tmp_path).run(plan))
+    by_column = {result.configuration_id: result for result in record.results}
+    assert by_column["mounted"].status.value == "pass", by_column["mounted"].model_dump()
+    assert "MARKER: gro-1062-marker-a" in by_column["mounted"].stdout_summary
+    assert by_column["mounted"].subject_mount is not None
+    assert by_column["plain"].status.value == "pass"
+    assert by_column["plain"].stdout_summary.strip() == "MOUNTED: none"

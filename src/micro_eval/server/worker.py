@@ -14,8 +14,10 @@ from typing import Mapping
 
 from micro_eval.engine.kernel import ExecutionKernel
 from micro_eval.models.run import RunPlan, RunStatus, ServerContext
+from micro_eval.server.quick_compare_tools import cap_violation
 from micro_eval.server.models import ServerConfig, WorkspaceMeta
 from micro_eval.server.queue import QueueDB
+from micro_eval.server.subject_roots import server_subject_roots
 from micro_eval.store.run_store import RunStore, RunStoreError
 
 logger = logging.getLogger(__name__)
@@ -125,6 +127,7 @@ def _attach_server_provenance(
         template_version=workspace_meta.template_version if workspace_meta else None,
         job_id=job["job_id"],
         server_name=server_name,
+        tool_permissions=plan.tool_permissions,
     )
     return plan.model_copy(update={"owner": owner, "server_context": context})
 
@@ -181,6 +184,14 @@ async def worker_loop(
                 ws_manager.get(ws_id),
                 server_name,
             )
+            # The cap is a security boundary read from server.json at run
+            # time too: a workspace queued before the cap was lowered must
+            # not run with the higher tier (GRO-1238).
+            violation = cap_violation(plan, data_root)
+            if violation is not None:
+                db.update_status(job_id, "failed", finished_at=_utcnow(), error=violation)
+                logger.error("Job %s failed: %s", job_id, violation)
+                continue
             run_id = plan.run_id
             db.update_status(job_id, "running", run_id=run_id)
             db.update_progress(job_id, {
@@ -202,6 +213,9 @@ async def worker_loop(
                 project_root=ws_path,
                 on_cell_complete=on_cell_complete,
                 cancel_requested=lambda: db.is_cancel_requested(job_id),
+                # Read per job (not cached at startup) so the worker always
+                # sees the same server.json the enqueue path read (R9/R29).
+                subject_roots=server_subject_roots(data_root, ws_path),
             )
             record = await asyncio.wait_for(
                 kernel.run(plan),
@@ -234,7 +248,16 @@ async def worker_loop(
 
         except Exception as exc:
             from micro_eval.engine.adapter import Redactor
-            redacted_err = Redactor.from_env().redact(str(exc))
+            from micro_eval.engine.subjects import build_subject_redactor
+
+            # With a plan, agent.env secrets can be in the exception text too;
+            # redact with the same table the kernel used, not host values only.
+            redactor = (
+                build_subject_redactor(cell.configuration for cell in plan.cells)
+                if plan is not None
+                else Redactor.from_env()
+            )
+            redacted_err = redactor.redact(str(exc))
             run_failure_persisted = plan is not None and _persist_run_failure(
                 ws_path, plan, redacted_err
             )
@@ -242,7 +265,9 @@ async def worker_loop(
             if plan is not None and not run_failure_persisted:
                 queue_error += "; run.json failure state could not be persisted"
             db.update_status(job_id, "failed", finished_at=_utcnow(), error=queue_error)
-            logger.exception("Job %s failed: %s", job_id, exc)
+            # Log only the redacted message: the traceback repeats the raw
+            # exception text, which may carry secret values.
+            logger.error("Job %s failed (%s): %s", job_id, type(exc).__name__, redacted_err)
 
     db.close()
     logger.info("Worker shut down gracefully")

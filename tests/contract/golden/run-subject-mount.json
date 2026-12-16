@@ -1,0 +1,326 @@
+{
+  "schema_version": "1.0",
+  "id": "run-subject-fixture",
+  "project_name": "subject-fixture",
+  "status": "completed",
+  "created_at": "2026-09-29T00:00:00+00:00",
+  "completed_at": "2026-09-29T00:01:00+00:00",
+  "failure_reason": null,
+  "stop_reason": null,
+  "output_dir": ".micro-eval/runs",
+  "config_hash": "config-hash-subject",
+  "tasks": [
+    "task-subject"
+  ],
+  "configurations": [
+    "a",
+    "b"
+  ],
+  "cells": [
+    "cell-a1",
+    "cell-b1"
+  ],
+  "results": [
+    {
+      "schema_version": "1.0",
+      "cell_id": "cell-a1",
+      "run_id": "run-subject-fixture",
+      "task_id": "task-subject",
+      "configuration_id": "a",
+      "configuration_name": "With skill",
+      "repetition": 1,
+      "status": "pass",
+      "score": 1.0,
+      "pass_fail": "pass",
+      "output_summary": "MOUNTED: .claude/skills/marker-skill/SKILL.md",
+      "stdout_summary": "MARKER: gro-1062-marker-a",
+      "stderr_summary": "",
+      "exit_code": 0,
+      "latency_s": 0.1,
+      "failure_mode": null,
+      "stdout_truncated": false,
+      "stderr_truncated": false,
+      "output_truncated": false,
+      "artifact_refs": [
+        "cell-a1::stdout::sub111"
+      ],
+      "evidence_refs": [
+        "cell-a1::evidence::process",
+        "cell-a1::evidence::subject-mount"
+      ],
+      "evaluation_refs": [
+        "cell-a1::validator::sub111"
+      ],
+      "trace_refs": [],
+      "cell_snapshot": {
+        "schema_version": "1.0",
+        "workspace_path": "/tmp/ws/a1",
+        "git_commit": null,
+        "dirty": null,
+        "setup_exit_code": null,
+        "timestamp": "2026-09-29T00:00:00+00:00",
+        "cleanup_status": "cleaned",
+        "cleanup_error": null
+      },
+      "snapshot_gate_result": {
+        "schema_version": "1.0",
+        "status": "pass",
+        "mismatch_fields": [],
+        "gate_version": "1.0",
+        "caveats": []
+      },
+      "subject_mount": {
+        "schema_version": "1.0",
+        "kind": "skill",
+        "root_alias": "project",
+        "relative_path": "skills/marker-skill",
+        "name": "marker-skill",
+        "version": "1.0",
+        "digest": "a5510b943dbd3e5e9f9c066d108e2c21d0e99ebbb42ebf72630f32ee4478672d",
+        "file_count": 2,
+        "total_bytes": 125,
+        "mount_path": ".claude/skills/marker-skill",
+        "replaced": null,
+        "replaced_sha256": null
+      },
+      "conversation_turns": 0,
+      "conversation_ref": null
+    },
+    {
+      "schema_version": "1.0",
+      "cell_id": "cell-b1",
+      "run_id": "run-subject-fixture",
+      "task_id": "task-subject",
+      "configuration_id": "b",
+      "configuration_name": "No subject",
+      "repetition": 1,
+      "status": "pass",
+      "score": 1.0,
+      "pass_fail": "pass",
+      "output_summary": "MOUNTED: none",
+      "stdout_summary": "MOUNTED: none",
+      "stderr_summary": "",
+      "exit_code": 0,
+      "latency_s": 0.1,
+      "failure_mode": null,
+      "stdout_truncated": false,
+      "stderr_truncated": false,
+      "output_truncated": false,
+      "artifact_refs": [
+        "cell-b1::stdout::sub121"
+      ],
+      "evidence_refs": [
+        "cell-b1::evidence::process"
+      ],
+      "evaluation_refs": [
+        "cell-b1::validator::sub121"
+      ],
+      "trace_refs": [],
+      "cell_snapshot": {
+        "schema_version": "1.0",
+        "workspace_path": "/tmp/ws/b1",
+        "git_commit": null,
+        "dirty": null,
+        "setup_exit_code": null,
+        "timestamp": "2026-09-29T00:00:00+00:00",
+        "cleanup_status": "cleaned",
+        "cleanup_error": null
+      },
+      "snapshot_gate_result": {
+        "schema_version": "1.0",
+        "status": "pass",
+        "mismatch_fields": [],
+        "gate_version": "1.0",
+        "caveats": []
+      },
+      "subject_mount": null,
+      "conversation_turns": 0,
+      "conversation_ref": null
+    }
+  ],
+  "execution_order": [
+    "cell-a1",
+    "cell-b1"
+  ],
+  "execution_seed": null,
+  "migration_warnings": [],
+  "same_start_snapshot": {
+    "schema_version": "1.0",
+    "workspace_type": "blank",
+    "git_commit": null,
+    "dirty": null,
+    "config_hash": "config-hash-subject",
+    "configuration_digests": {
+      "a": "digest-a",
+      "b": "digest-b"
+    },
+    "task_revisions": {
+      "task-subject": "revision-subject"
+    },
+    "python_version": "3.11.0",
+    "setup_commands_digest": null,
+    "guardrails_digest": "guardrails-subject",
+    "sandbox_resource_limits": null,
+    "workspace_map": null,
+    "sandbox_policy": null,
+    "network_policy": null,
+    "environments": {},
+    "toolchain_fingerprint": null,
+    "fixture_digests": {},
+    "subjects": {
+      "a": {
+        "schema_version": "1.0",
+        "kind": "skill",
+        "root_alias": "project",
+        "relative_path": "skills/marker-skill",
+        "name": "marker-skill",
+        "version": "1.0",
+        "digest": "a5510b943dbd3e5e9f9c066d108e2c21d0e99ebbb42ebf72630f32ee4478672d",
+        "file_count": 2,
+        "total_bytes": 125
+      },
+      "b": null
+    },
+    "dimension_digests": {
+      "a": {
+        "harness": "11332d2320497048fee7077178f878a0c61659a09b68e4d0aec183ed149595a8",
+        "model": "2c68f21a6e2c7fab9ec496809b43ef8b613e586b0ebb0b90e69aba3748f51812",
+        "params": "4c466d84f0e220ad4b4b132d8666c866f9b15a2afa65a16166e52b962e2975da",
+        "subject": "3351cc68377c51b87d6bfefa915b6daa550a0089fd28ecb7cd86be8df66533ad",
+        "environment": "be06d93a3bc843554bafc174c2b2e545dd516ff4f23d88a44434862badd5019e"
+      },
+      "b": {
+        "harness": "11332d2320497048fee7077178f878a0c61659a09b68e4d0aec183ed149595a8",
+        "model": "2c68f21a6e2c7fab9ec496809b43ef8b613e586b0ebb0b90e69aba3748f51812",
+        "params": "4c466d84f0e220ad4b4b132d8666c866f9b15a2afa65a16166e52b962e2975da",
+        "subject": "6cfb227cf2a2b140b6384f363e7f10cae24d5e4e4ac91734023a38fabaa22d0b",
+        "environment": "be06d93a3bc843554bafc174c2b2e545dd516ff4f23d88a44434862badd5019e"
+      }
+    },
+    "timestamp": "2026-09-29T00:00:00+00:00",
+    "caveats": []
+  },
+  "replay_canonical": null,
+  "artifacts": [
+    {
+      "schema_version": "1.0",
+      "artifact_id": "cell-a1::stdout::sub111",
+      "kind": "stdout",
+      "path": "cells/cell-a1/stdout.txt",
+      "sha256": "sub111",
+      "size_bytes": 6,
+      "media_type": "text/plain",
+      "redacted": true,
+      "warning": null
+    },
+    {
+      "schema_version": "1.0",
+      "artifact_id": "cell-b1::stdout::sub121",
+      "kind": "stdout",
+      "path": "cells/cell-b1/stdout.txt",
+      "sha256": "sub121",
+      "size_bytes": 6,
+      "media_type": "text/plain",
+      "redacted": true,
+      "warning": null
+    }
+  ],
+  "evidence": [
+    {
+      "schema_version": "1.0",
+      "evidence_id": "cell-a1::evidence::process",
+      "kind": "process",
+      "summary": "status=pass exit_code=0",
+      "source_kind": "artifact_ref",
+      "source_ref": "cell-a1::stdout::sub111",
+      "cell_id": "cell-a1",
+      "status": "passed",
+      "severity": "info",
+      "artifact_refs": [
+        "cell-a1::stdout::sub111"
+      ],
+      "metadata": {}
+    },
+    {
+      "schema_version": "1.0",
+      "evidence_id": "cell-a1::evidence::subject-mount",
+      "kind": "subject_mount",
+      "summary": "subject skill project:skills/marker-skill mounted at .claude/skills/marker-skill (2 files, 125 bytes, digest a5510b94)",
+      "source_kind": null,
+      "source_ref": null,
+      "cell_id": "cell-a1",
+      "status": "passed",
+      "severity": "info",
+      "artifact_refs": [],
+      "metadata": {
+        "kind": "skill",
+        "root_alias": "project",
+        "relative_path": "skills/marker-skill",
+        "name": "marker-skill",
+        "version": "1.0",
+        "digest": "a5510b943dbd3e5e9f9c066d108e2c21d0e99ebbb42ebf72630f32ee4478672d",
+        "file_count": 2,
+        "total_bytes": 125,
+        "mount_path": ".claude/skills/marker-skill"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "evidence_id": "cell-b1::evidence::process",
+      "kind": "process",
+      "summary": "status=pass exit_code=0",
+      "source_kind": "artifact_ref",
+      "source_ref": "cell-b1::stdout::sub121",
+      "cell_id": "cell-b1",
+      "status": "passed",
+      "severity": "info",
+      "artifact_refs": [
+        "cell-b1::stdout::sub121"
+      ],
+      "metadata": {}
+    }
+  ],
+  "traces": [],
+  "evaluations": [
+    {
+      "schema_version": "1.0",
+      "evaluation_id": "cell-a1::validator::sub111",
+      "cell_id": "cell-a1",
+      "evaluator_type": "validator",
+      "evaluator": "micro-eval-deterministic-validator",
+      "pass_fail": "pass",
+      "score": 1.0,
+      "scores": {},
+      "evaluator_meta": null,
+      "rubric_hash": null,
+      "comment": "ok",
+      "evidence_refs": [
+        "cell-a1::evidence::process"
+      ],
+      "created_at": "20260929T000000Z"
+    },
+    {
+      "schema_version": "1.0",
+      "evaluation_id": "cell-b1::validator::sub121",
+      "cell_id": "cell-b1",
+      "evaluator_type": "validator",
+      "evaluator": "micro-eval-deterministic-validator",
+      "pass_fail": "pass",
+      "score": 1.0,
+      "scores": {},
+      "evaluator_meta": null,
+      "rubric_hash": null,
+      "comment": "ok",
+      "evidence_refs": [
+        "cell-b1::evidence::process"
+      ],
+      "created_at": "20260929T000000Z"
+    }
+  ],
+  "decision": null,
+  "configuration_roles": {},
+  "evaluation_contract": null,
+  "denominator_policy": "include_failed",
+  "owner": null,
+  "server_context": null
+}

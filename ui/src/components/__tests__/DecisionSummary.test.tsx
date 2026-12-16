@@ -8,10 +8,10 @@
  * No snapshot tests — only targeted behavioral assertions.
  */
 
-import { describe, it, expect } from "vitest";
-import { render } from "@testing-library/react";
+import { afterEach, describe, it, expect } from "vitest";
+import { cleanup, render } from "@testing-library/react";
 import { DecisionSummary } from "../DecisionSummary";
-import type { Run } from "@/lib/schema";
+import type { Comparability, Run } from "@/lib/schema";
 
 // Minimal Run factory — only fields consumed by DecisionSummary.
 function makeRun(
@@ -30,6 +30,7 @@ function makeRun(
     created_at: "2026-06-12T00:00:00Z",
     completed_at: null,
     failure_reason: null,
+    stop_reason: null,
     output_dir: ".micro-eval/runs",
     config_hash: "",
     tasks: [],
@@ -81,11 +82,15 @@ function makeRun(
       recommended_action: "review evidence",
       timestamp: "20260612T000000Z",
       created_at: "20260612T000000Z",
+      comparability: null,
     },
     configuration_roles: {},
     evaluation_contract: null,
   };
 }
+
+// Unmount after every test so rendered notices never leak between tests.
+afterEach(cleanup);
 
 describe("ISSUE-5: DecisionSummary honesty obligations", () => {
   it("not_comparable run does not render a winner marker", () => {
@@ -131,5 +136,86 @@ describe("ISSUE-5: DecisionSummary honesty obligations", () => {
 
     // "low sample" warning must be rendered somewhere in the component
     expect(text.toLowerCase()).toContain("low sample");
+  });
+});
+
+describe("GRO-1282: per-dimension comparability notice", () => {
+
+  const stats = {
+    baseline: { pass_rate: 1.0, n_cells: 3, mean_latency_ms: 100, caveats: [], pass_at_k: { "1": 1.0 } },
+  };
+
+  function withComparability(verdict: string, comparability: Comparability | null): Run {
+    const run = makeRun(verdict, [], stats);
+    (run.decision as NonNullable<Run["decision"]>).comparability = comparability;
+    return run;
+  }
+
+  it("names the single differing dimension", () => {
+    const run = withComparability("improved", {
+      schema_version: "1.0",
+      status: "comparable",
+      differing_dimensions: ["subject"],
+      tested_dimensions: null,
+    });
+    const { getByTestId } = render(<DecisionSummary run={run} />);
+    expect(getByTestId("comparability-notice").getAttribute("data-status")).toBe("comparable");
+    expect(getByTestId("differing-dimensions").textContent).toContain("subject");
+    expect(getByTestId("comparability-notice").textContent).toContain("differ in one dimension");
+  });
+
+  it("explains a not_comparable verdict with every differing dimension", () => {
+    const run = withComparability("not_comparable", {
+      schema_version: "1.0",
+      status: "not_comparable",
+      differing_dimensions: ["subject", "environment"],
+      tested_dimensions: null,
+    });
+    const { getByTestId } = render(<DecisionSummary run={run} />);
+    const notice = getByTestId("comparability-notice");
+    expect(notice.getAttribute("data-status")).toBe("not_comparable");
+    expect(notice.textContent).toContain("subject (skill), environment");
+    expect(notice.textContent).toContain("cannot be attributed to one of them");
+    expect(notice.textContent).toContain("evaluation.tested_dimensions");
+  });
+
+  it("states that an A/A comparison only shows run-to-run variance", () => {
+    const run = withComparability("inconclusive", {
+      schema_version: "1.0",
+      status: "comparable",
+      differing_dimensions: [],
+      tested_dimensions: null,
+    });
+    const { getByTestId, queryByTestId } = render(<DecisionSummary run={run} />);
+    expect(getByTestId("comparability-notice").textContent).toContain("run-to-run variance");
+    expect(queryByTestId("differing-dimensions")).toBeNull();
+  });
+
+  it("explains a legacy run and renders nothing when comparability is absent", () => {
+    const legacy = withComparability("improved", {
+      schema_version: "1.0",
+      status: "legacy",
+      differing_dimensions: [],
+      tested_dimensions: null,
+    });
+    const first = render(<DecisionSummary run={legacy} />);
+    expect(first.getByTestId("comparability-notice").textContent).toContain("planned before");
+    first.unmount();
+
+    // A decision stored before the feature has no comparability; with no
+    // dimension digests in the snapshot it still reads as legacy.
+    const stored = render(<DecisionSummary run={withComparability("improved", null)} />);
+    expect(stored.getByTestId("comparability-notice").getAttribute("data-status")).toBe("legacy");
+    expect(stored.getByTestId("comparability-notice").textContent).toContain("planned before");
+    stored.unmount();
+
+    // Digests exist but no judgement was possible (roles not one baseline plus
+    // one candidate): nothing to show.
+    const unjudged = withComparability("improved", null);
+    unjudged.same_start_snapshot = {
+      dimension_digests: { a: { subject: "s".repeat(64) } },
+    } as unknown as NonNullable<Run["same_start_snapshot"]>;
+    const second = render(<DecisionSummary run={unjudged} />);
+    expect(second.queryByTestId("comparability-notice")).toBeNull();
   });
 });

@@ -413,6 +413,19 @@ class TestRedactor:
         assert redactor.values["MICRO_EVAL_SECRET_PIN"] == "abc"
         assert "MODE" not in redactor.values
 
+    def test_posix_identity_is_inherited_for_local_agents(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        # I9.1 real-run finding: Claude Code's macOS Keychain login check
+        # answers "Login expired" without the user name, so the POSIX
+        # identity keys must travel with PATH/HOME to local agent processes.
+        monkeypatch.setenv("USER", "i91-user")
+        monkeypatch.setenv("LOGNAME", "i91-user")
+        monkeypatch.setenv("SECRETIVE_UNRELATED", "nope")
+        agent = _agent([sys.executable])
+        env, _ = AgentAdapter()._build_env(agent, tmp_path, tmp_path / "output.txt", "")
+        assert env["USER"] == "i91-user"
+        assert env["LOGNAME"] == "i91-user"
+        assert "SECRETIVE_UNRELATED" not in env
+
     def test_short_values_and_overlapping_values_match_editor_rules(self) -> None:
         redactor = Redactor({"MICRO_EVAL_SECRET_SHORT": "ab", "MICRO_EVAL_SECRET_LONG": "abc"})
         assert redactor.redact("abc") == "[REDACTED:MICRO_EVAL_SECRET_LONG]"

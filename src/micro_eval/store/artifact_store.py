@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import stat
 import uuid
 from collections.abc import Iterable
 from pathlib import Path
 
 from micro_eval.engine.adapter import Redactor
+from micro_eval.engine.change_manifest import WorkspaceChanges
+from micro_eval.evaluation.file_scope_checks import safe_path_text
 from micro_eval.models.artifact import ArtifactRef, EvidenceItem, Manifest, TraceRef
 from micro_eval.models.environment import WorkspaceObservation
 from micro_eval.models.ids import looks_binary, safe_path_segment, sha256_bytes
@@ -36,6 +39,23 @@ class ArtifactStore:
         tmp.write_text(text)
         tmp.replace(path)
         return self.index_file(cell_id, kind, path)
+
+    def persist_harness_output(self, cell_id: str, text: str) -> ArtifactRef:
+        """Persist the redacted raw harness JSON as ``harness-output.json``.
+
+        A document over the artifact cap is never stored as a prefix (that
+        would be invalid JSON): the file is left empty and the manifest entry
+        carries ``warning=skipped_oversized``.
+        """
+        warning: str | None = None
+        if len(text.encode()) > self.artifact_cap_bytes:
+            text = ""
+            warning = "skipped_oversized"
+        artifact = self.write_text(cell_id, "harness_output", "harness-output.json", text)
+        if warning:
+            artifact.warning = warning
+            self._upsert_artifact(artifact)
+        return artifact
 
     def persist_workspace_observation(
         self,
@@ -67,6 +87,52 @@ class ArtifactStore:
             artifact.warning = warning
             self._upsert_artifact(artifact)
         return (artifact,)
+
+    def persist_workspace_changes(
+        self,
+        cell_id: str,
+        changes: WorkspaceChanges,
+        redactor: Redactor,
+    ) -> ArtifactRef:
+        """Persist the redacted change list as ``workspace-changes.json``.
+
+        Only path, change kind and sizes are written; digests and file content
+        never reach this boundary. Paths pass through the redactor. An
+        over-cap payload is replaced by an empty, ``truncated`` list rather
+        than a partial prefix.
+        """
+        records = [
+            {
+                "path": safe_path_text(change.path, redactor),
+                "change": change.change,
+                "size_before": change.size_before,
+                "size_after": change.size_after,
+            }
+            for change in changes.changes
+        ]
+        payload = {
+            "changes": records,
+            "entries_scanned": changes.entries_scanned,
+            "truncated": False,
+        }
+        text = json.dumps(payload, indent=2, ensure_ascii=True)
+        warning: str | None = None
+        if len(text.encode()) > self.artifact_cap_bytes:
+            payload = {"changes": [], "entries_scanned": changes.entries_scanned, "truncated": True}
+            text = json.dumps(payload, indent=2, ensure_ascii=True)
+            warning = "skipped_oversized"
+            if len(text.encode()) > self.artifact_cap_bytes:
+                text = ""
+        filename = "workspace-changes.json"
+        if (self.cell_dir(cell_id) / filename).exists() or (self.cell_dir(cell_id) / filename).is_symlink():
+            # A directory-mode agent already exported a file with this name;
+            # never overwrite it.
+            filename = f"workspace-changes.{uuid.uuid4().hex[:8]}.json"
+        artifact = self.write_text(cell_id, "file_changes", filename, text)
+        if warning:
+            artifact.warning = warning
+            self._upsert_artifact(artifact)
+        return artifact
 
     def index_file(self, cell_id: str, kind: str, path: Path) -> ArtifactRef:
         """Add an existing file to the manifest."""

@@ -159,4 +159,24 @@ describe("sanitizePlanBuildDetail", () => {
       "task t: workspace source not found: src/[REDACTED:MICRO_EVAL_SECRET_TOKEN]/missing.py",
     );
   });
+
+  it("keeps a subject relative path in the unified plan-build error (GRO-1063)", () => {
+    const detail =
+      "configuration a: subject claude-user:skills/demo-skill contains a symlink entry";
+    expect(sanitizePlanBuildDetail(detail, { NODE_ENV: "test" })).toBe(detail);
+  });
+
+  it("keeps a subject relative path in a nested root-relative declaration", () => {
+    const detail =
+      "configuration a: subject team:pack/nested-skill: subject root 'team' is not declared (declared: project)";
+    expect(sanitizePlanBuildDetail(detail, { NODE_ENV: "test" })).toBe(detail);
+  });
+
+  it("falls back to generic masking when the subject path escapes", () => {
+    const detail =
+      "configuration a: subject claude-user:../escape contains a symlink entry";
+    const sanitized = sanitizePlanBuildDetail(detail, { NODE_ENV: "test" });
+    expect(sanitized).not.toBe(detail);
+    expect(sanitized).not.toContain("../escape");
+  });
 });

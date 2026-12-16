@@ -36,7 +36,29 @@ public = [
   "ui/package.json",
   "ui/postcss.config.mjs",
   "ui/public/**",
-  "ui/src/**",
+  # ui/src is enumerated instead of "ui/src/**" so the redesign prototype
+  # directory stays classifiable as private (GRO-1208). New top-level entries
+  # under ui/src or new subdirectories of ui/src/components are unclassified
+  # until added here — release aborts on unknown paths by design.
+  "ui/src/__tests__/**",
+  # ui/src/app is enumerated so the private /proto prototype route tree
+  # stays classifiable as private (GRO-1208). New subdirectories of
+  # ui/src/app are unclassified until added here.
+  "ui/src/app/api/**",
+  "ui/src/app/queue/**",
+  "ui/src/app/run/**",
+  "ui/src/app/templates/**",
+  "ui/src/app/workspace/**",
+  "ui/src/app/workspaces/**",
+  "ui/src/app/favicon.ico",
+  "ui/src/app/globals.css",
+  "ui/src/app/layout.tsx",
+  "ui/src/app/page.tsx",
+  "ui/src/components/__tests__/**",
+  "ui/src/components/*.tsx",
+  "ui/src/components/column-form/**",
+  "ui/src/lib/**",
+  "ui/src/proxy.ts",
   "ui/tsconfig.json",
   "ui/vitest.config.ts",
   "uv.lock",
@@ -64,6 +86,12 @@ private = [
   "micro-eval-brd.md",
   "micro-eval-prd.md",
   "node_modules/**",
+  # GRO-1208: UI redesign prototypes are dev-only. They must never reach
+  # public main; strip the component directory and the entire /proto route
+  # tree before release. Public page files must not keep prototype imports,
+  # or the candidate-tree UI build gate aborts the release.
+  "ui/src/app/proto/**",
+  "ui/src/components/prototype/**",
 ]
 required_public = [
   "LICENSE",

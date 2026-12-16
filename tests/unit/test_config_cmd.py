@@ -355,9 +355,13 @@ def test_show_raw_and_set_raw_round_trip_preserving_comments(blank_project: Path
     result = _invoke(["config", "set-raw", "--project", str(blank_project)], {"content": content})
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == {"saved": True}
+    from micro_eval.models.dto_shapes import RawConfig, SetRawResult
+
+    SetRawResult.model_validate_json(result.output)
     shown = _invoke(["config", "show-raw", "--project", str(blank_project)])
     assert shown.exit_code == 0, shown.output
     assert json.loads(shown.output) == {"content": content, "redacted": False}
+    RawConfig.model_validate_json(shown.output)
 
 
 def test_set_raw_rejects_absolute_task_path_with_validation_kind(blank_project: Path) -> None:

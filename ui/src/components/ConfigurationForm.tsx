@@ -1,52 +1,121 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { getMemberName, setMemberName as persistMemberName } from "@/lib/member-identity";
-import { ConfigurationInputSchema, type ConfigurationDraft, type ProjectDraft } from "@/lib/project-schema";
-import {
-  PRESETS,
-  DEFAULT_TIMEOUT_S,
-  buildAgentSpec,
-  slugifyId,
-  parseEnvLines,
-  detectPreset,
-  formatCommandPreview,
-  type PresetId,
-} from "@/lib/agent-presets";
+import { useState } from "react";
+import { setMemberName as persistMemberName } from "@/lib/member-identity";
+import { MAX_REPETITIONS, type ConfigurationDraft, type ProjectDraft } from "@/lib/project-schema";
+import { CUSTOM_HARNESS, isDerivedHarness, subjectFromEntry, subjectKey, type Role } from "@/lib/column-form";
+import { useColumnForm, type ColumnFormText } from "@/lib/use-column-form";
+import { EnvironmentSection, type EnvironmentLabels } from "./column-form/EnvironmentSection";
+import { MountEditor, type MountLabels } from "./column-form/MountEditor";
+import { ParamsEditor, type ParamsEditorLabels } from "./column-form/ParamsEditor";
+import { PreviewPanel, type PreviewLabels } from "./column-form/PreviewPanel";
+import { LEGACY_STYLES } from "./column-form/styles";
 
 interface ConfigurationFormProps {
   workspaceId: string;
+  /** The project as last read: supplies the other columns for the preview. */
+  project: ProjectDraft;
   existing: ConfigurationDraft | null;
+  /** Start a new column as a copy of this one. */
+  duplicateOf?: ConfigurationDraft | null;
   onCancel: () => void;
   onSaved: (draft: ProjectDraft) => void;
+  /** The project defaults were saved while the form stays open. */
+  onProjectUpdated?: (draft: ProjectDraft) => void;
 }
 
-interface FieldError {
-  path: string;
-  message: string;
-}
+const TEXT: ColumnFormText = {
+  setNameFirst: "Set your name first",
+  saveFailed: "Failed to save configuration",
+  previewFailed: "Preview unavailable",
+  serverStatus: (status) => `HTTP ${status}`,
+  copySuffix: " copy",
+};
 
-type Role = "none" | "baseline" | "candidate";
+const PARAMS_LABELS: ParamsEditorLabels = {
+  defaultOption: (value) => `Default (${value})`,
+  defaultHint: (value) => `default ${value}`,
+};
 
-function envToText(env: Record<string, string>): string {
-  return Object.entries(env)
-    .map(([k, v]) => `${k}=${v}`)
-    .join("\n");
-}
+const ENVIRONMENT_LABELS: EnvironmentLabels = {
+  title: "Environment",
+  columnHeading: "This column",
+  columnHint: "Leave a field on Inherit to use the project defaults, then the task, then the built-in value.",
+  inherit: "Inherit",
+  fields: {
+    isolation_level: "isolation_level",
+    trust_level: "trust_level",
+    network_policy: "network_policy",
+    memory_mb: "memory_mb",
+    cpu_cores: "cpu_cores",
+  },
+  limitsPlaceholder: "inherit",
+  effective: "Effective",
+  source: {
+    column: "from this column",
+    defaults: "from project defaults",
+    task: "from the task file",
+    builtin: "built-in default",
+  },
+  variesByTask: "differs between tasks",
+  notDeclared: "not declared (the provider decides)",
+  noLimits: "no limits",
+  defaultsHeading: "Project defaults",
+  defaultsHint: "Apply to every column that does not set the field itself. Saved on their own, separately from this column.",
+  defaultsUnsaved: "Unsaved. The preview already uses these values for every column.",
+  saveDefaults: "Save project defaults",
+  savingDefaults: "Saving…",
+};
 
-function commandToText(command: string[]): string {
-  return command.join("\n");
-}
+const MOUNT_LABELS: MountLabels = {
+  title: "Mount",
+  hint: "Where your program reads each kind of subject from. Leave a kind empty if the column does not use it.",
+  skillTargetDir: "Skill directory (target_dir)",
+  skillTargetDirPlaceholder: "e.g. .my-agent/skills",
+  instructionsTargetFile: "Instructions file (target_file)",
+  instructionsTargetFilePlaceholder: "e.g. AGENT.md",
+  prompt: "Prompt file ({subject_file})",
+  promptHint: "The prompt file path reaches the program as the argv line {subject_file}, on a line of its own.",
+};
+
+const PREVIEW_LABELS: PreviewLabels = {
+  title: "Preview",
+  updating: "Updating…",
+  failed: "Preview failed",
+  valid: "valid",
+  invalid: "has errors",
+  thisColumn: "this column",
+  baseline: "baseline",
+  comparedWith: (baselineId) => `Compared with ${baselineId}:`,
+  differsIn: "differs in",
+  noDifference: "no difference",
+  differenceUnknown: "Dimensions unknown until the errors are fixed",
+  customArgv: "Runs the argv written for this column",
+  argvUnavailable: "No argv yet",
+  projectProblems: "Project-level problems",
+  warnings: "Warnings",
+  dimension: {
+    harness: "harness",
+    agent: "agent (harness, model, params)",
+    model: "model",
+    params: "params",
+    subject: "subject",
+    environment: "environment",
+  },
+  noColumns: "Nothing to preview yet.",
+};
 
 /** Small numeric stepper — used for repetitions and max turns (enum-like small integers). */
 function Stepper({
   value,
   min,
+  max = Number.POSITIVE_INFINITY,
   onChange,
   id,
 }: {
   value: number;
   min: number;
+  max?: number;
   onChange: (next: number) => void;
   id?: string;
 }) {
@@ -64,16 +133,17 @@ function Stepper({
         id={id}
         type="number"
         min={min}
+        max={Number.isFinite(max) ? max : undefined}
         value={value}
         onChange={(e) => {
           const next = parseInt(e.target.value, 10);
-          onChange(Number.isNaN(next) ? min : Math.max(min, next));
+          onChange(Number.isNaN(next) ? min : Math.min(max, Math.max(min, next)));
         }}
         className="w-14 border-x border-neutral-700 bg-transparent px-2 py-1.5 text-center text-sm text-neutral-100 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
       />
       <button
         type="button"
-        onClick={() => onChange(value + 1)}
+        onClick={() => onChange(Math.min(max, value + 1))}
         className="px-2.5 py-1.5 text-neutral-400 hover:text-neutral-100"
         aria-label="increase"
       >
@@ -111,164 +181,56 @@ function SegmentedControl<T extends string>({
   );
 }
 
-const inputClass =
-  "w-full rounded border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm text-neutral-100 placeholder-neutral-600 focus:border-blue-500 focus:outline-none";
-const labelClass = "block text-sm font-medium text-neutral-300 mb-1.5";
 
-export function ConfigurationForm({ workspaceId, existing, onCancel, onSaved }: ConfigurationFormProps) {
-  const detected = existing ? detectPreset(existing.agent) : null;
+const styles = LEGACY_STYLES;
+const inputClass = styles.input;
+const labelClass = styles.label;
 
-  const [name, setName] = useState(existing?.name ?? "");
-  const [id, setId] = useState(existing?.id ?? "");
-  const [idTouched, setIdTouched] = useState(Boolean(existing));
-  const [role, setRole] = useState<Role>((existing?.role as Role) ?? "none");
-  const [repetitions, setRepetitions] = useState(existing?.repetitions ?? 1);
-  const [presetId, setPresetId] = useState<PresetId>(detected?.preset ?? "claude-code");
-  const [model, setModel] = useState(detected?.model ?? "");
-  const [maxTurns, setMaxTurns] = useState(detected?.maxTurns ?? 10);
-  const [timeoutS, setTimeoutS] = useState(existing?.agent.timeout_s ?? DEFAULT_TIMEOUT_S[detected?.preset ?? "claude-code"]);
-  const [timeoutTouched, setTimeoutTouched] = useState(Boolean(existing));
-  const [customArgvLines, setCustomArgvLines] = useState(
-    existing && (detected?.preset ?? "custom") === "custom" ? commandToText(existing.agent.command) : "",
-  );
-  const [customInputMode, setCustomInputMode] = useState<"stdin" | "file">(existing?.agent.input_mode ?? "stdin");
-  const [customOutputMode, setCustomOutputMode] = useState<"stdout" | "file" | "directory">(
-    existing?.agent.output_mode ?? "stdout",
-  );
-  const [envText, setEnvText] = useState(existing ? envToText(existing.agent.env) : "");
-  const [secretsText, setSecretsText] = useState(existing ? existing.agent.required_secrets.join("\n") : "");
-
-  const [fieldErrors, setFieldErrors] = useState<FieldError[]>([]);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [showNameInput, setShowNameInput] = useState(false);
+export function ConfigurationForm({
+  workspaceId,
+  project,
+  existing,
+  duplicateOf = null,
+  onCancel,
+  onSaved,
+  onProjectUpdated,
+}: ConfigurationFormProps) {
+  const form = useColumnForm({ workspaceId, project, existing, duplicateOf, text: TEXT, onSaved, onProjectUpdated });
+  const { state, update, catalog, subjects, harness, harnessInfo } = form;
   const [nameDraft, setNameDraft] = useState("");
 
-  function errorFor(path: string): string | undefined {
-    return fieldErrors.find((e) => e.path === path)?.message;
+  const derived = isDerivedHarness(harness);
+  const shownHarness = harness ?? CUSTOM_HARNESS;
+  const catalogHarnesses = catalog.status === "ready" ? catalog.value : [];
+  const harnessKnown = catalogHarnesses.some((entry) => entry.id === shownHarness);
+
+  const listing = subjects.status === "ready" ? subjects.value : null;
+  const currentKey = state.subject ? subjectKey(state.subject) : "";
+  const listedKeys = new Set((listing?.subjects ?? []).map((entry) => entry.id));
+  const subjectGroups = new Map<string, NonNullable<typeof listing>["subjects"]>();
+  for (const entry of listing?.subjects ?? []) {
+    subjectGroups.set(entry.alias, [...(subjectGroups.get(entry.alias) ?? []), entry]);
   }
 
-  function handleNameChange(next: string) {
-    setName(next);
-    if (!idTouched) setId(slugifyId(next));
+  function handleHarnessChange(next: string) {
+    // An argv-only column already reads as "custom"; keep it undeclared.
+    if (next === CUSTOM_HARNESS && state.harness === null) return;
+    form.setHarness(next);
   }
 
-  function handleIdChange(next: string) {
-    setId(next);
-    setIdTouched(true);
-  }
-
-  function handlePresetChange(next: PresetId) {
-    setPresetId(next);
-    if (!timeoutTouched) setTimeoutS(DEFAULT_TIMEOUT_S[next]);
-  }
-
-  const previewCommand = useMemo(() => {
-    const envParsed = parseEnvLines(envText);
-    const requiredSecrets = secretsText
-      .split("\n")
-      .map((l) => l.trim())
-      .filter((l) => l !== "");
-    const agent = buildAgentSpec(presetId, {
-      name: name.trim() || "agent",
-      model: model.trim() || undefined,
-      maxTurns,
-      timeoutS,
-      customArgvLines,
-      customInputMode,
-      customOutputMode,
-      env: envParsed.env,
-      requiredSecrets,
-    });
-    return formatCommandPreview(agent.command);
-  }, [presetId, name, model, maxTurns, timeoutS, customArgvLines, customInputMode, customOutputMode, envText, secretsText]);
-
-  function buildPayload() {
-    const envParsed = parseEnvLines(envText);
-    if (envParsed.errors.length > 0) {
-      return { errors: envParsed.errors.map((message) => ({ path: "agent.env", message })) };
-    }
-
-    const requiredSecrets = secretsText
-      .split("\n")
-      .map((l) => l.trim())
-      .filter((l) => l !== "");
-
-    const agent = buildAgentSpec(presetId, {
-      name: name.trim(),
-      model: model.trim() || undefined,
-      maxTurns,
-      timeoutS,
-      customArgvLines,
-      customInputMode,
-      customOutputMode,
-      env: envParsed.env,
-      requiredSecrets,
-    });
-
-    const payload = {
-      id,
-      name: name.trim(),
-      agent,
-      repetitions,
-      role: role === "none" ? null : role,
-      skills_profile: existing?.skills_profile ?? {},
-      parameters: existing?.parameters ?? {},
-    };
-
-    const parsed = ConfigurationInputSchema.safeParse(payload);
-    if (!parsed.success) {
-      return {
-        errors: parsed.error.issues.map((issue) => ({ path: issue.path.join(".") || "form", message: issue.message })),
-      };
-    }
-    return { data: parsed.data };
-  }
-
-  async function submitWithMember(member: string) {
-    const result = buildPayload();
-    if (result.errors) {
-      setFieldErrors(result.errors);
+  function handleSubjectChange(key: string) {
+    if (key === "") {
+      update({ subject: null });
       return;
     }
-    setFieldErrors([]);
-    setSaving(true);
-    setSubmitError(null);
-    try {
-      const res = await fetch(`/api/workspaces/${workspaceId}/project/configurations`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", "X-Micro-Eval-Member": member },
-        body: JSON.stringify(result.data),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.detail || body.error || `HTTP ${res.status}`);
-      }
-      const draft: ProjectDraft = await res.json();
-      onSaved(draft);
-    } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : "Failed to save configuration");
-    } finally {
-      setSaving(false);
-    }
+    if (state.subject && key === currentKey) return;
+    const entry = listing?.subjects.find((candidate) => candidate.id === key);
+    if (entry) update({ subject: subjectFromEntry(entry) });
   }
 
   function handleSubmit(e: React.SyntheticEvent<HTMLFormElement>) {
     e.preventDefault();
-    const result = buildPayload();
-    if (result.errors) {
-      setFieldErrors(result.errors);
-      return;
-    }
-    setFieldErrors([]);
-
-    const member = getMemberName();
-    if (!member) {
-      setShowNameInput(true);
-      setSubmitError("Set your name first");
-      return;
-    }
-    void submitWithMember(member);
+    form.submit();
   }
 
   // Not a nested <form>: browsers drop an inner form element, so the
@@ -279,24 +241,25 @@ export function ConfigurationForm({ workspaceId, existing, onCancel, onSaved }: 
     const trimmed = nameDraft.trim();
     if (!trimmed) return;
     persistMemberName(trimmed);
-    setShowNameInput(false);
-    setSubmitError(null);
-    void submitWithMember(trimmed);
+    form.submitAfterName(trimmed);
   }
 
-  const idError = errorFor("id");
-  const nameError = errorFor("name");
-  const timeoutError = errorFor("agent.timeout_s");
-  const commandError = errorFor("agent.command");
-  const otherErrors = fieldErrors.filter(
-    (e) => !["id", "name", "agent.timeout_s", "agent.command"].includes(e.path) && !e.path.startsWith("agent.env"),
-  );
-  const envErrors = fieldErrors.filter((e) => e.path.startsWith("agent.env"));
+  const title = existing ? "Edit configuration" : duplicateOf ? "Duplicate configuration" : "Add configuration";
+  const idError = form.issuesFor("id")[0]?.message;
+  const nameError = form.issuesFor("name")[0]?.message;
+  const timeoutError = form.issuesFor("agent.timeout_s")[0]?.message;
+  const commandErrors = form.issuesFor("agent.command");
+  const harnessErrors = form.issuesFor("harness");
+  const modelErrors = form.issuesFor("model");
+  const subjectErrors = form.issuesFor("subject");
+  const envErrors = form.issuesFor("agent.env");
+  const secretErrors = form.issuesFor("agent.required_secrets");
+  const repetitionErrors = form.issuesFor("repetitions");
 
   return (
     <form onSubmit={handleSubmit} className="max-w-2xl space-y-5">
       <div className="flex items-center justify-between">
-        <h3 className="text-base font-medium">{existing ? "Edit configuration" : "Add configuration"}</h3>
+        <h3 className="text-base font-medium">{title}</h3>
         <button type="button" onClick={onCancel} className="text-sm text-neutral-400 hover:text-neutral-200">
           Cancel
         </button>
@@ -309,12 +272,12 @@ export function ConfigurationForm({ workspaceId, existing, onCancel, onSaved }: 
         <input
           id="config-name"
           type="text"
-          value={name}
-          onChange={(e) => handleNameChange(e.target.value)}
+          value={state.name}
+          onChange={(e) => form.setName(e.target.value)}
           placeholder="e.g. Claude Code baseline"
           className={inputClass}
         />
-        {nameError && <p className="mt-1 text-xs text-red-400">{nameError}</p>}
+        {nameError && <p className={styles.error}>{nameError}</p>}
       </div>
 
       <div>
@@ -324,26 +287,24 @@ export function ConfigurationForm({ workspaceId, existing, onCancel, onSaved }: 
         <input
           id="config-id"
           type="text"
-          value={id}
-          onChange={(e) => handleIdChange(e.target.value)}
+          value={state.id}
+          onChange={(e) => form.setId(e.target.value)}
           placeholder="e.g. claude-baseline"
           readOnly={Boolean(existing)}
           aria-readonly={Boolean(existing)}
           className={`${inputClass} font-mono ${existing ? "cursor-not-allowed opacity-60" : ""}`}
         />
         {existing && (
-          <p className="mt-1 text-xs text-neutral-500">
-            Id cannot change while editing; create a new configuration instead.
-          </p>
+          <p className={styles.hint}>Id cannot change while editing; create a new configuration instead.</p>
         )}
-        {idError && <p className="mt-1 text-xs text-red-400">{idError}</p>}
+        {idError && <p className={styles.error}>{idError}</p>}
       </div>
 
       <div>
         <label className={labelClass}>Role</label>
-        <SegmentedControl
-          value={role}
-          onChange={setRole}
+        <SegmentedControl<Role>
+          value={state.role}
+          onChange={(role) => update({ role })}
           options={[
             { value: "none", label: "None" },
             { value: "baseline", label: "Baseline" },
@@ -356,54 +317,146 @@ export function ConfigurationForm({ workspaceId, existing, onCancel, onSaved }: 
         <label htmlFor="config-repetitions" className={labelClass}>
           Repetitions
         </label>
-        <Stepper id="config-repetitions" value={repetitions} min={1} onChange={setRepetitions} />
+        <Stepper
+          id="config-repetitions"
+          value={state.repetitions}
+          min={1}
+          max={MAX_REPETITIONS}
+          onChange={(repetitions) => update({ repetitions })}
+        />
+        {repetitionErrors.map((issue, i) => (
+          <p key={i} className={styles.error}>
+            {issue.message}
+          </p>
+        ))}
       </div>
 
       <div>
-        <label htmlFor="config-preset" className={labelClass}>
-          Agent preset
+        <label htmlFor="config-harness" className={labelClass}>
+          Harness
         </label>
         <select
-          id="config-preset"
-          value={presetId}
-          onChange={(e) => handlePresetChange(e.target.value as PresetId)}
-          className={inputClass}
+          id="config-harness"
+          value={shownHarness}
+          onChange={(e) => handleHarnessChange(e.target.value)}
+          disabled={catalog.status !== "ready"}
+          className={styles.select}
         >
-          {PRESETS.map((preset) => (
-            <option key={preset.id} value={preset.id}>
-              {preset.label}
+          {catalog.status !== "ready" && <option value={shownHarness}>{shownHarness}</option>}
+          {catalogHarnesses.map((entry) => (
+            <option key={entry.id} value={entry.id}>
+              {entry.display_name}
             </option>
           ))}
+          {catalog.status === "ready" && !harnessKnown && <option value={shownHarness}>{shownHarness}</option>}
         </select>
-        <p className="mt-1 text-xs text-neutral-500">{PRESETS.find((p) => p.id === presetId)?.description}</p>
+        {catalog.status === "loading" && <p className={styles.hint}>Loading the harness catalog…</p>}
+        {catalog.status === "error" && (
+          <p className={styles.error}>
+            Harness catalog unavailable: {catalog.message}{" "}
+            <button type="button" onClick={() => void form.reloadCatalog()} className="underline">
+              Retry
+            </button>
+          </p>
+        )}
+        {harnessErrors.map((issue, i) => (
+          <p key={i} className={styles.error}>
+            {issue.message}
+          </p>
+        ))}
       </div>
 
-      {(presetId === "claude-code" || presetId === "codex-cli") && (
-        <div>
-          <label htmlFor="config-model" className={labelClass}>
-            Model
-          </label>
-          <input
-            id="config-model"
-            type="text"
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            placeholder="leave empty for the CLI default"
-            className={inputClass}
-          />
-        </div>
+      <div>
+        <label htmlFor="config-model" className={labelClass}>
+          Model
+        </label>
+        <input
+          id="config-model"
+          type="text"
+          list="config-model-suggestions"
+          value={state.model}
+          onChange={(e) => update({ model: e.target.value })}
+          disabled={harnessInfo !== null && !harnessInfo.accepts_model}
+          placeholder={
+            harnessInfo !== null && !harnessInfo.accepts_model ? "this harness takes no model" : "leave empty for the CLI default"
+          }
+          className={inputClass}
+        />
+        <datalist id="config-model-suggestions">
+          {(harnessInfo?.model_suggestions ?? []).map((suggestion) => (
+            <option key={suggestion} value={suggestion} />
+          ))}
+        </datalist>
+        {modelErrors.map((issue, i) => (
+          <p key={i} className={styles.error}>
+            {issue.message}
+          </p>
+        ))}
+      </div>
+
+      <div>
+        <label htmlFor="config-subject" className={labelClass}>
+          Subject
+        </label>
+        <select
+          id="config-subject"
+          value={currentKey}
+          onChange={(e) => handleSubjectChange(e.target.value)}
+          disabled={subjects.status === "loading"}
+          className={styles.select}
+        >
+          <option value="">None</option>
+          {state.subject && !listedKeys.has(currentKey) && (
+            <option value={currentKey}>
+              {currentKey} (current, kind {state.subject.kind})
+            </option>
+          )}
+          {Array.from(subjectGroups.entries()).map(([alias, entries]) => (
+            <optgroup key={alias} label={alias}>
+              {entries.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.name}
+                  {entry.version ? ` (${entry.version})` : ""} — {entry.relative_path}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+        {subjects.status === "loading" && <p className={styles.hint}>Loading the subject list…</p>}
+        {subjects.status === "error" && (
+          <p className={styles.error}>
+            Subject list unavailable: {subjects.message}{" "}
+            <button type="button" onClick={() => void form.reloadSubjects()} className="underline">
+              Retry
+            </button>
+          </p>
+        )}
+        {state.subject && (
+          <p data-testid="config-subject-current" className={`${styles.hint} font-mono break-all`}>
+            {currentKey} (kind {state.subject.kind}
+            {state.subject.version ? `, version ${state.subject.version}` : ""})
+          </p>
+        )}
+        {subjectErrors.map((issue, i) => (
+          <p key={i} className={styles.error}>
+            {issue.message}
+          </p>
+        ))}
+      </div>
+
+      {derived && harnessInfo && (
+        <ParamsEditor
+          key={harnessInfo.id}
+          harness={harnessInfo}
+          params={state.params}
+          onChange={form.setParam}
+          issues={form.issuesFor("params")}
+          styles={styles}
+          labels={PARAMS_LABELS}
+        />
       )}
 
-      {presetId === "claude-code" && (
-        <div>
-          <label htmlFor="config-max-turns" className={labelClass}>
-            Max turns
-          </label>
-          <Stepper id="config-max-turns" value={maxTurns} min={1} onChange={setMaxTurns} />
-        </div>
-      )}
-
-      {presetId === "custom" && (
+      {!derived && (
         <>
           <div>
             <label htmlFor="config-argv" className={labelClass}>
@@ -411,14 +464,18 @@ export function ConfigurationForm({ workspaceId, existing, onCancel, onSaved }: 
             </label>
             <textarea
               id="config-argv"
-              value={customArgvLines}
-              onChange={(e) => setCustomArgvLines(e.target.value)}
+              value={state.argvLines}
+              onChange={(e) => update({ argvLines: e.target.value })}
               rows={4}
               spellCheck={false}
               placeholder={"one argument per line, e.g.\npython\nagent.py"}
               className={`${inputClass} font-mono resize-y`}
             />
-            {commandError && <p className="mt-1 text-xs text-red-400">{commandError}</p>}
+            {commandErrors.map((issue, i) => (
+              <p key={i} className={styles.error}>
+                {issue.message}
+              </p>
+            ))}
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div>
@@ -427,8 +484,8 @@ export function ConfigurationForm({ workspaceId, existing, onCancel, onSaved }: 
               </label>
               <select
                 id="config-input-mode"
-                value={customInputMode}
-                onChange={(e) => setCustomInputMode(e.target.value as "stdin" | "file")}
+                value={state.inputMode}
+                onChange={(e) => update({ inputMode: e.target.value as "stdin" | "file" })}
                 className={inputClass}
               >
                 <option value="stdin">stdin</option>
@@ -441,8 +498,8 @@ export function ConfigurationForm({ workspaceId, existing, onCancel, onSaved }: 
               </label>
               <select
                 id="config-output-mode"
-                value={customOutputMode}
-                onChange={(e) => setCustomOutputMode(e.target.value as "stdout" | "file" | "directory")}
+                value={state.outputMode}
+                onChange={(e) => update({ outputMode: e.target.value as "stdout" | "file" | "directory" })}
                 className={inputClass}
               >
                 <option value="stdout">stdout</option>
@@ -451,6 +508,7 @@ export function ConfigurationForm({ workspaceId, existing, onCancel, onSaved }: 
               </select>
             </div>
           </div>
+          <MountEditor form={form} styles={styles} labels={MOUNT_LABELS} />
         </>
       )}
 
@@ -462,15 +520,14 @@ export function ConfigurationForm({ workspaceId, existing, onCancel, onSaved }: 
           id="config-timeout"
           type="number"
           min={1}
-          value={timeoutS}
+          value={state.timeoutS}
           onChange={(e) => {
             const next = Number(e.target.value);
-            setTimeoutS(Number.isNaN(next) ? timeoutS : next);
-            setTimeoutTouched(true);
+            update({ timeoutS: Number.isNaN(next) ? state.timeoutS : next, timeoutTouched: true });
           }}
           className={inputClass}
         />
-        {timeoutError && <p className="mt-1 text-xs text-red-400">{timeoutError}</p>}
+        {timeoutError && <p className={styles.error}>{timeoutError}</p>}
       </div>
 
       <div>
@@ -479,16 +536,22 @@ export function ConfigurationForm({ workspaceId, existing, onCancel, onSaved }: 
         </label>
         <textarea
           id="config-env"
-          value={envText}
-          onChange={(e) => setEnvText(e.target.value)}
+          value={state.envText}
+          onChange={(e) => update({ envText: e.target.value })}
           rows={3}
           spellCheck={false}
           placeholder={"one KEY=VALUE per line"}
           className={`${inputClass} font-mono resize-y`}
         />
-        {envErrors.map((e, i) => (
-          <p key={i} className="mt-1 text-xs text-red-400">
-            {e.message}
+        {state.droppedSecretEnvKeys.length > 0 && (
+          <p data-testid="config-env-dropped" className={styles.hint}>
+            Not copied: {state.droppedSecretEnvKeys.join(", ")} held a secret value. Declare the secret under
+            Required secrets instead.
+          </p>
+        )}
+        {envErrors.map((issue, i) => (
+          <p key={i} className={styles.error}>
+            {issue.message}
           </p>
         ))}
       </div>
@@ -499,41 +562,54 @@ export function ConfigurationForm({ workspaceId, existing, onCancel, onSaved }: 
         </label>
         <textarea
           id="config-secrets"
-          value={secretsText}
-          onChange={(e) => setSecretsText(e.target.value)}
+          value={state.secretsText}
+          onChange={(e) => update({ secretsText: e.target.value })}
           rows={2}
           spellCheck={false}
           placeholder={"one MICRO_EVAL_SECRET_* name per line"}
           className={`${inputClass} font-mono resize-y`}
         />
-        <p className="mt-1 text-xs text-neutral-500">
+        <p className={styles.hint}>
           Only the secret name is sent — never the value. The value must already be set in the server&apos;s
           environment.
         </p>
+        {secretErrors.map((issue, i) => (
+          <p key={i} className={styles.error}>
+            {issue.message}
+          </p>
+        ))}
       </div>
 
-      <div>
-        <label className={labelClass}>Command (preview)</label>
-        <p className="rounded border border-neutral-800 bg-neutral-950 px-3 py-2 font-mono text-xs text-neutral-400 break-all">
-          {previewCommand || "(empty)"}
-        </p>
-      </div>
+      <EnvironmentSection form={form} styles={styles} labels={ENVIRONMENT_LABELS} />
 
-      {otherErrors.length > 0 && (
-        <div className="rounded border border-red-900/60 bg-red-950/30 px-3 py-2 text-sm text-red-300">
+      <PreviewPanel
+        view={form.preview}
+        columnId={state.id}
+        styles={styles}
+        labels={PREVIEW_LABELS}
+        needsMember={
+          <p className={styles.hint}>
+            Set your name (top-right, or on first save) to see the preview of the argv each column will run.
+          </p>
+        }
+      />
+
+      {form.unplaced.length > 0 && (
+        <div className={styles.errorBar} data-testid="config-unplaced-errors">
           <ul className="list-disc space-y-0.5 pl-4">
-            {otherErrors.map((e, i) => (
+            {form.unplaced.map((issue, i) => (
               <li key={i}>
-                {e.path}: {e.message}
+                {issue.path ? `${issue.path}: ` : ""}
+                {issue.message}
               </li>
             ))}
           </ul>
         </div>
       )}
 
-      {submitError && <p className="text-sm text-red-400">{submitError}</p>}
+      {form.submitError && <p className="text-sm text-red-400">{form.submitError}</p>}
 
-      {showNameInput && (
+      {form.showNameInput && (
         <div role="group" aria-label="Your name" className="flex items-center gap-2">
           <input
             type="text"
@@ -559,10 +635,10 @@ export function ConfigurationForm({ workspaceId, existing, onCancel, onSaved }: 
       <div className="flex items-center gap-3 pt-2">
         <button
           type="submit"
-          disabled={saving}
+          disabled={form.saving}
           className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {saving ? "Saving…" : "Save configuration"}
+          {form.saving ? "Saving…" : "Save configuration"}
         </button>
         <button type="button" onClick={onCancel} className="text-sm text-neutral-400 hover:text-neutral-200 transition-colors">
           Cancel

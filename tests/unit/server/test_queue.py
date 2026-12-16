@@ -185,3 +185,64 @@ def test_queue_db_is_owner_only(tmp_path):
     db = QueueDB(tmp_path / "queue.db")
     db.close()
     assert _stat.S_IMODE((tmp_path / "queue.db").stat().st_mode) == 0o600
+
+
+def test_enqueue_counts_position_inside_the_write_transaction(tmp_path):
+    """Codex round-3 finding 1: the position count must happen inside the
+    BEGIN IMMEDIATE transaction (before COMMIT), so a worker dequeuing on
+    another connection can never slip between the insert and the count and
+    turn a successful enqueue into position 0."""
+    db = QueueDB(tmp_path / "queue.db")
+    statements: list[str] = []
+    try:
+        db._conn.set_trace_callback(statements.append)
+        result = db.enqueue("ws-1", "alice", "{}")
+    finally:
+        db._conn.set_trace_callback(None)
+        db.close()
+
+    assert result["position"] >= 1
+    insert_at = next(i for i, s in enumerate(statements) if s.startswith("INSERT INTO jobs"))
+    count_at = next(
+        i
+        for i, s in enumerate(statements)
+        if "COUNT(*)" in s and "status = 'queued'" in s
+    )
+    commit_at = next(i for i, s in enumerate(statements) if s.startswith("COMMIT"))
+    assert insert_at < count_at < commit_at
+
+
+def test_enqueue_survives_a_worker_racing_to_dequeue(tmp_path):
+    """A worker that tries to take the job between the insert and the count
+    is blocked by the write lock the enqueue already holds; the enqueue
+    still reports a well-defined position."""
+    db = QueueDB(tmp_path / "queue.db")
+    race: dict[str, object] = {"attempted": False, "blocked": False}
+    try:
+        def on_statement(sql: str) -> None:
+            if not sql.startswith("INSERT INTO jobs") or race["attempted"]:
+                return
+            race["attempted"] = True
+            # A second connection (the worker) races to dequeue right after
+            # the insert lands — exactly the window the old post-commit
+            # count lived in. BEGIN IMMEDIATE holds the database write lock
+            # until COMMIT, so the worker must hit "database is locked"
+            # instead of stealing the row between the insert and the count.
+            worker = QueueDB(tmp_path / "queue.db")
+            try:
+                worker._conn.execute("PRAGMA busy_timeout = 50")
+                worker.dequeue_next()
+            except Exception:  # noqa: BLE001 - lock contention expected
+                race["blocked"] = True
+            finally:
+                worker.close()
+
+        db._conn.set_trace_callback(on_statement)
+        result = db.enqueue("ws-1", "alice", "{}")
+    finally:
+        db._conn.set_trace_callback(None)
+        db.close()
+
+    assert race["attempted"] is True
+    assert race["blocked"] is True
+    assert result["position"] >= 1

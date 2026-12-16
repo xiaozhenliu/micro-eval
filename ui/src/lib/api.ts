@@ -78,6 +78,9 @@ export function saveRun(run: Run): void {
 
 function parseRunWithDecision(raw: unknown, runDir: string): Run {
   const run = RunSchema.parse(raw);
+  // run.json embeds the committed decision; the sibling decision.json only
+  // serves old runs without one (plan 3.12.5).
+  if (run.decision !== null) return run;
   const decisionPath = path.join(runDir, "decision.json");
   if (!fs.existsSync(decisionPath)) return run;
   const decision = DecisionReportSchema.parse(JSON.parse(fs.readFileSync(decisionPath, "utf-8")));

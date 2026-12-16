@@ -25,6 +25,9 @@ expectations:
     command: ["{python}", "-m", "micro_eval.tools.verify_protected", "--protected-dir", "tests", "--expected-sha256", "3d8e8fd7e9b4273924e6f6b249738e8d57d4e7be6fac2fe92600249351403b9f"]
     cwd: "lru-cache-order"
     timeout_s: 60
+  - type: file_scope
+    readonly_files: ["lru-cache-order/tests/**"]
+    allowed_files: ["lru-cache-order/lru_cache_order.py"]
 workspace:
   type: files
   files:

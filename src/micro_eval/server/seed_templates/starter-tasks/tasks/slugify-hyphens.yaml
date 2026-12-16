@@ -25,6 +25,9 @@ expectations:
     command: ["{python}", "-m", "micro_eval.tools.verify_protected", "--protected-dir", "tests", "--expected-sha256", "3cb65a68532ca7ec9cac46e2dac43a4dac9540fe83159cf199565bffc8254420"]
     cwd: "slugify-hyphens"
     timeout_s: 60
+  - type: file_scope
+    readonly_files: ["slugify-hyphens/tests/**"]
+    allowed_files: ["slugify-hyphens/slugify_hyphens.py"]
 workspace:
   type: files
   files:

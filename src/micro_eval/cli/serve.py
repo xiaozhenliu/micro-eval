@@ -11,6 +11,7 @@ import threading
 import time
 import webbrowser
 from collections.abc import Callable, Mapping
+from enum import Enum
 from pathlib import Path
 
 import typer
@@ -23,6 +24,11 @@ def _default_data_root() -> Path:
 
 
 LOOPBACK_HOSTS = {"", "0.0.0.0", "::", "[::]", "127.0.0.1", "localhost"}
+
+# Strict loopback literals: the only binds that keep default subject roots
+# unreachable from the network. A wildcard bind (0.0.0.0/::) is reachable
+# from the LAN and therefore triggers the personal-skills warning.
+STRICT_LOOPBACK_HOSTS = {"", "127.0.0.1", "localhost", "::1", "[::1]"}
 
 
 def effective_allowed_hosts(config: ServerConfig, bind_host: str, port: int) -> list[str]:
@@ -149,12 +155,29 @@ def _terminate_proc(proc: subprocess.Popen, name: str, timeout: int = 5) -> None
         proc.wait(timeout=5)
 
 
+class QuickCompareMaxTools(str, Enum):
+    """Allowed values of ``--quick-compare-max-tools`` (lowest to highest)."""
+
+    edit = "edit"
+    web = "web"
+    shell = "shell"
+
+
 def serve_command(
     port: int = typer.Option(3000, "--port", help="HTTP port"),
     host: str = typer.Option("0.0.0.0", "--host", help="Bind host"),
     data_root: Path = typer.Option(_default_data_root(), "--data-root"),
     no_open: bool = typer.Option(
         False, "--no-open", help="Do not automatically open a browser tab once the server is ready"
+    ),
+    subject_root: list[str] | None = typer.Option(
+        None, "--subject-root",
+        help="Subject root as ALIAS=PATH (repeatable). When given, replaces the default user-level roots.",
+    ),
+    quick_compare_max_tools: QuickCompareMaxTools = typer.Option(
+        QuickCompareMaxTools.edit, "--quick-compare-max-tools",
+        help="Highest tool tier a quick compare may request (edit, web, or shell). "
+        "Persisted to server.json at every start; omitting it restores edit.",
     ),
 ) -> None:
     """Start the Team Server (Next.js + worker)."""
@@ -167,6 +190,74 @@ def serve_command(
         config_path.write_text(config.model_dump_json(indent=2))
     else:
         config = ServerConfig.model_validate_json(config_path.read_text())
+
+    # Subject roots are recomputed and persisted on every start (R9): a
+    # restart without flags returns to the defaults, exactly like --host and
+    # --port. Written before the worker spawns so it reads the fresh value.
+    from micro_eval.engine.subjects import (
+        USER_ROOT_DEFAULTS, SubjectRoot, default_user_subject_roots,
+    )
+    from micro_eval.server.quick_compare_limits import write_quick_compare_max_tools
+    from micro_eval.server.subject_roots import (
+        ensure_roots_away_from_data_root,
+        subject_roots_setting_from_flags,
+        write_subject_roots_setting,
+    )
+
+    try:
+        roots_setting = subject_roots_setting_from_flags(subject_root)
+        if roots_setting.mode == "default":
+            registered = default_user_subject_roots(include_missing=True)
+        else:
+            registered = [
+                SubjectRoot(item.alias, Path(item.path)) for item in roots_setting.roots
+            ]
+        ensure_roots_away_from_data_root(registered, data_root)
+        write_subject_roots_setting(config_path, roots_setting)
+        write_quick_compare_max_tools(config_path, quick_compare_max_tools.value)
+    except ValueError as exc:
+        # Flag errors (format, reserved/duplicate alias, data-root overlap)
+        # are parameter errors: exit code 2 like every other command.
+        raise typer.BadParameter(str(exc)) from exc
+
+    # Startup summary: local log output, allowed to carry absolute paths.
+    if roots_setting.mode == "default":
+        home = Path.home()
+        # The registered list already excludes refused defaults (round 6):
+        # derive the summary from it instead of re-statting the filesystem,
+        # where a symlink to "/" would still look like a directory.
+        registered_aliases = {root.alias for root in registered}
+        described = ", ".join(
+            f"{alias}={home / relative}" if alias in registered_aliases
+            else f"{alias} (unavailable)"
+            for alias, relative in USER_ROOT_DEFAULTS
+        )
+        summary = f"Subject roots (default): project=<each workspace dir>, {described}"
+    else:
+        summary = "Subject roots (explicit): project=<each workspace dir>, " + ", ".join(
+            f"{root.alias}={root.path}" for root in registered
+        )
+    typer.echo(summary)
+    if quick_compare_max_tools is not QuickCompareMaxTools.edit:
+        typer.echo(
+            f"Warning: quick compare may run agents with '{quick_compare_max_tools.value}' "
+            "tool permissions for any team member who confirms it in the form.",
+            err=True,
+        )
+    home = Path.home()
+    for root in registered:
+        if root.path == home:
+            typer.echo(
+                f"Warning: subject root '{root.alias}' is the operator home directory; "
+                "consider a narrower --subject-root.",
+                err=True,
+            )
+    if roots_setting.mode == "default" and host not in STRICT_LOOPBACK_HOSTS:
+        typer.echo(
+            "Warning: default roots expose this account's personal skills to every team "
+            "member; pass --subject-root to choose shared directories.",
+            err=True,
+        )
 
     from micro_eval.server.queue import QueueDB
     db = QueueDB(data_root / "queue.db")

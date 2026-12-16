@@ -7,9 +7,12 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { renderToString } from "react-dom/server";
+import { hydrateRoot } from "react-dom/client";
+import { act } from "react";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { MemberIdentity } from "../MemberIdentity";
-import { MEMBER_NAME_KEY } from "@/lib/member-identity";
+import { MEMBER_NAME_KEY, setMemberName } from "@/lib/member-identity";
 
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();
@@ -58,6 +61,15 @@ describe("MemberIdentity", () => {
     expect(await screen.findByRole("button", { name: "Alice" })).toBeTruthy();
   });
 
+  it("follows a name saved elsewhere in the same tab", async () => {
+    render(<MemberIdentity />);
+    expect(await screen.findByRole("button", { name: /set your name/i })).toBeTruthy();
+
+    act(() => setMemberName("Zoe"));
+
+    expect(await screen.findByRole("button", { name: "Zoe" })).toBeTruthy();
+  });
+
   it("shows a fallback prompt when no name is set", async () => {
     render(<MemberIdentity />);
 
@@ -104,5 +116,26 @@ describe("MemberIdentity", () => {
 
     expect(await screen.findByRole("button", { name: "Alice" })).toBeTruthy();
     expect(window.localStorage.getItem(MEMBER_NAME_KEY)).toBe("Alice");
+  });
+
+  it("hydrates a server-rendered page without a mismatch when a name is stored", async () => {
+    window.localStorage.setItem(MEMBER_NAME_KEY, "Alice");
+    // Server markup is produced without a stored name (server snapshot).
+    const html = renderToString(<MemberIdentity />);
+    expect(html).toContain("Set your name");
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    document.body.appendChild(container);
+    const errors: unknown[] = [];
+    let root!: ReturnType<typeof hydrateRoot>;
+    await act(async () => {
+      root = hydrateRoot(container, <MemberIdentity />, { onRecoverableError: (e) => errors.push(e) });
+    });
+
+    expect(errors).toEqual([]);
+    expect(container.textContent).toContain("Alice");
+    await act(async () => root.unmount());
+    container.remove();
   });
 });

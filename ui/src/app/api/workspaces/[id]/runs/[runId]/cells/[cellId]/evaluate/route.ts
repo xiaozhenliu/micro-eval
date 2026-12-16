@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { FailureTagsSchema } from "@/lib/failure-tags";
 import { isServerMode } from "@/lib/server-mode";
 import { resolveWorkspacePath, resolveWorkspaceRunDir, resolveInsideRunDir } from "@/lib/workspace-api";
 import { RunSchema } from "@/lib/schema";
@@ -19,6 +20,7 @@ const HumanEvaluationRequestSchema = z.object({
   scores: z.record(z.string(), z.number()).default({}),
   comment: z.string().max(5000).default(""),
   evaluator: z.string().min(1).max(120).default("human"),
+  failure_tags: FailureTagsSchema,
 });
 
 export async function POST(request: Request, context: RouteContext) {

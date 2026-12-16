@@ -348,4 +348,44 @@ describe("TaskForm", () => {
     expect(body.workspace.path).toBe("src");
     expect(body.workspace.files).toEqual([]);
   });
+
+  // GRO-1248: v1 has no form for file_scope / file_changed / change_limit;
+  // editing another field must re-send them untouched.
+  it("re-sends file-scope expectations unchanged when saving an edited task", async () => {
+    window.localStorage.setItem(MEMBER_NAME_KEY, "Alice");
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => draftResponse });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const scopeExpectations = [
+      { type: "file_scope", allowed_files: ["pkg/mod.py"], readonly_files: ["pkg/tests/**"] },
+      { type: "file_changed", path: "pkg/mod.py", value: "pkg/mod.py", change: "modified" },
+      { type: "change_limit", max_files: 2 },
+    ];
+    const existing = {
+      id: "scoped",
+      name: "Scoped",
+      description: "",
+      input_payload: "hi",
+      expected_output: null,
+      rubric: null,
+      expectations: [
+        { type: "exit_code", value: 0, path: null, stream: "output", command: null, cwd: null, timeout_s: 30 },
+        ...scopeExpectations,
+      ],
+      workspace: { type: "blank", path: null, ref: null, files: [], setup: [] },
+      business_impact_tier: 3,
+      tags: [],
+      revision_id: "deadbeef",
+    } as unknown as TaskDraft;
+
+    render(<TaskForm workspaceId="ws-1" existing={existing} onCancel={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /save task/i }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.expectations).toHaveLength(4);
+    expect(body.expectations[0].type).toBe("exit_code");
+    // The schema may add its defaults (value/path/...); no given field may change.
+    scopeExpectations.forEach((exp, i) => expect(body.expectations[i + 1]).toMatchObject(exp));
+  });
 });

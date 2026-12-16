@@ -228,7 +228,8 @@ Append a human evaluation score and comment to a cell. This is the primary write
 {
   "score": 8,
   "comment": "Output is correct but could be more concise.",
-  "evaluator": "alice"
+  "evaluator": "alice",
+  "failure_tags": ["wrong-format"]
 }
 ```
 
@@ -237,6 +238,7 @@ Append a human evaluation score and comment to a cell. This is the primary write
 | `score` | number (0–10) | Yes | Human quality score |
 | `comment` | string | Yes | Free-text annotation |
 | `evaluator` | string | No | Evaluator identifier; defaults to `"human"` |
+| `failure_tags` | string[] | No | Failure tags, each `^[a-z0-9][a-z0-9_-]{0,39}$`, at most 10 distinct (duplicates dropped, order kept). Defaults to `[]`. An invalid tag or more than 10 returns `400` without echoing the tag. |
 
 **Side effects:**
 
@@ -396,74 +398,65 @@ When `truncated` is `true` or `warning` is non-null, `static_path` will be `null
 
 ## GET /api/trends
 
-Query cross-run trend data for a specific configuration. The response is assembled from the SQLite index (`.micro-eval/index.db`) and includes drift breakpoints where the configuration digest changed between runs.
+Query cross-run trend data from the SQLite index (`.micro-eval/index.db`). Breakpoints are judged per dimension: a breakpoint appears between two consecutive runs of a configuration when one of its dimension digests (`harness`, `model`, `params`, `subject`, `environment`) changed. Settings that belong to no dimension, such as `repetitions`, never produce one.
 
 **Query parameters:**
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `config_id` | string | Yes | — | Configuration ID to query |
-| `since` | string (ISO-8601) | No | *(all runs)* | Exclude runs before this timestamp |
-| `limit` | number | No | `50` | Maximum number of data points to return |
+| `configuration_id` | string | No | *(all configurations)* | Configuration ID to query; omitted returns one series per configuration |
+| `metric` | string | No | `pass_rate` | `pass_rate`, `mean_latency_ms` or `total_cost_amount` |
+| `limit` | number | No | `50` | Maximum number of data points per series |
 
-**Response:** Trend series with breakpoint annotations.
+**Response:** one trend series (or an array of them) with breakpoint annotations.
 
-::: code-group
-
-```bash [basic]
-curl "http://localhost:3000/api/trends?config_id=sonnet-skill-v2"
+```bash
+curl "http://localhost:3000/api/trends?configuration_id=sonnet-skill-v2"
 ```
-
-```bash [with filters]
-curl "http://localhost:3000/api/trends?config_id=sonnet-skill-v2&since=2026-06-01T00:00:00Z&limit=10"
-```
-
-:::
 
 **Example response:**
 
 ```json
 {
-  "config_id": "sonnet-skill-v2",
-  "data_points": [
+  "configuration_id": "sonnet-skill-v2",
+  "metric": "pass_rate",
+  "points": [
     {
       "run_id": "run_20260610_143022",
-      "timestamp": "2026-06-10T14:30:22Z",
-      "digest": "a3f9c2b1",
-      "pass_rate": 0.72,
-      "mean_latency_ms": 4200,
-      "p50_latency_ms": 4100,
-      "p95_latency_ms": 9800,
-      "cost": 0.031
-    },
-    {
-      "run_id": "run_20260611_090155",
-      "timestamp": "2026-06-11T09:01:55Z",
-      "digest": "a3f9c2b1",
-      "pass_rate": 0.75,
-      "mean_latency_ms": 4050,
-      "p50_latency_ms": 3950,
-      "p95_latency_ms": 9500,
-      "cost": 0.029
+      "created_at": "2026-06-10T14:30:22+00:00",
+      "value": 0.72,
+      "verdict": "improved",
+      "confidence": "medium",
+      "drift_break": false,
+      "drift_basis": null,
+      "previous_run_id": null,
+      "drift_dimensions": []
     },
     {
       "run_id": "run_20260614_171843",
-      "timestamp": "2026-06-14T17:18:43Z",
-      "digest": "c1d7a412",
-      "pass_rate": 0.81,
-      "mean_latency_ms": 3700,
-      "p50_latency_ms": 3650,
-      "p95_latency_ms": 8200,
-      "cost": 0.027
+      "created_at": "2026-06-14T17:18:43+00:00",
+      "value": 0.81,
+      "verdict": "improved",
+      "confidence": "medium",
+      "drift_break": true,
+      "drift_basis": "dimension",
+      "previous_run_id": "run_20260610_143022",
+      "drift_dimensions": [
+        { "dimension": "subject", "previous_digest": "a3f9...", "current_digest": "c1d7..." }
+      ]
     }
   ],
+  "drift_count": 1,
   "breakpoints": [
     {
       "run_id": "run_20260614_171843",
-      "reason": "digest changed: a3f9c2b1 → c1d7a412",
-      "timestamp": "2026-06-14T17:18:43Z"
+      "previous_run_id": "run_20260610_143022",
+      "created_at": "2026-06-14T17:18:43+00:00",
+      "basis": "dimension",
+      "dimensions": ["subject"]
     }
-  ]
+  ],
+  "dimension_breakpoints": { "subject": ["run_20260614_171843"] }
 }
 ```
 
@@ -471,23 +464,21 @@ curl "http://localhost:3000/api/trends?config_id=sonnet-skill-v2&since=2026-06-0
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `config_id` | string | The queried configuration ID |
-| `data_points` | array | Time-ordered list of per-run metrics |
-| `data_points[].run_id` | string | Run identifier |
-| `data_points[].timestamp` | string | Run completion time (ISO-8601) |
-| `data_points[].digest` | string | Configuration digest at time of run |
-| `data_points[].pass_rate` | number | Fraction of cells that passed (0.0–1.0) |
-| `data_points[].mean_latency_ms` | number | Mean cell wall-clock duration |
-| `data_points[].p50_latency_ms` | number | Median cell duration |
-| `data_points[].p95_latency_ms` | number | 95th-percentile cell duration |
-| `data_points[].cost` | number | Total run cost in USD (requires Langfuse) |
-| `breakpoints` | array | Drift breakpoints between consecutive data points |
-| `breakpoints[].run_id` | string | First run after the digest changed |
-| `breakpoints[].reason` | string | Human-readable description of the digest change |
-| `breakpoints[].timestamp` | string | Timestamp of the first post-breakpoint run |
+| `configuration_id` | string | The queried configuration ID |
+| `metric` | string | The metric used for `value` |
+| `points[].run_id` / `created_at` | string | Run identifier and creation time |
+| `points[].value` | number or null | The metric for this run |
+| `points[].verdict` / `confidence` | string or null | The run's decision |
+| `points[].drift_break` | boolean | True when a dimension changed since the previous point (or, for `legacy`, the run hash changed) |
+| `points[].drift_basis` | string or null | `dimension`: both runs carry dimension digests; `legacy`: one of them predates them, so the whole-run config hash was compared; `null` for the first point |
+| `points[].previous_run_id` | string or null | The run this point was compared with |
+| `points[].drift_dimensions` | array | `{dimension, previous_digest, current_digest}` per changed dimension (empty for `legacy`) |
+| `drift_count` | number | Number of breakpoints |
+| `breakpoints` | array | Points with `drift_break: true`: `run_id`, `previous_run_id`, `created_at`, `basis`, `dimensions` |
+| `dimension_breakpoints` | object | Dimension name to the run ids where that dimension changed |
 
 ::: warning Comparing across breakpoints
-Data points on either side of a breakpoint belong to different effective configurations. Do not draw conclusions from pass rate changes that span a breakpoint — the change may be caused by the configuration difference rather than the agent's quality. See [Trend Analysis → Drift-Aware Breakpoints](/guide/trend-analysis#drift-aware-breakpoints) for details.
+Data points on either side of a breakpoint belong to different effective configurations. Do not draw conclusions from pass rate changes that span a breakpoint. See [Trend Analysis → Drift-Aware Breakpoints](/guide/trend-analysis#drift-aware-breakpoints) for details.
 :::
 
 ::: tip Rebuilding the index
@@ -571,6 +562,9 @@ Server mode routes have **no authentication**. Identity is self-reported via the
 | `GET` | `/api/workspaces/[id]/project` | Read editable configurations, tasks, and validation issues |
 | `PUT` | `/api/workspaces/[id]/project/configurations` | Create or update a configuration |
 | `DELETE` | `/api/workspaces/[id]/project/configurations/[configId]` | Delete a configuration |
+| `POST` | `/api/workspaces/[id]/project/preview` | Preview a configuration draft without saving it |
+| `PUT` | `/api/workspaces/[id]/project/defaults` | Set or remove the project-level `defaults.environment` |
+| `POST` | `/api/workspaces/[id]/project/preview-column` | Preview the stored eval.yaml with one edited column |
 | `PUT` | `/api/workspaces/[id]/project/tasks` | Create or update a task |
 | `DELETE` | `/api/workspaces/[id]/project/tasks/[taskId]` | Delete a task |
 | `DELETE` | `/api/workspaces/[id]/project/tasks?path=...` | Delete a task file by path when it cannot be parsed |
@@ -604,13 +598,19 @@ Server mode routes have **no authentication**. Identity is self-reported via the
 
 These routes back the workspace Config forms. `GET /api/workspaces/[id]/project` returns a project draft containing `schema_version`, `project_name`, `description`, `configurations`, `configuration_errors`, `tasks`, and `warnings`. Each task entry contains its workspace-relative `path`, a parsed `task` or `null`, and an `error` or `null`.
 
-`PUT /api/workspaces/[id]/project/configurations` creates or updates one configuration, keyed by its `id`; its JSON body is a configuration object with `id`, `name`, `agent`, and optional `repetitions`, `role`, `skills_profile`, and `parameters`. `DELETE /api/workspaces/[id]/project/configurations/[configId]` removes one configuration. Both return the updated project draft.
+`PUT /api/workspaces/[id]/project/configurations` creates or updates one configuration, keyed by its `id`; its JSON body is a configuration object with `id`, `name`, `agent`, and optional `repetitions`, `role`, `skills_profile`, `parameters`, `subject`, `harness`, `model`, `params`, `environment`, and `mount`. A non-custom `harness` column omits `agent.command`, `input_mode` and `output_mode`; Python derives them. `DELETE /api/workspaces/[id]/project/configurations/[configId]` removes one configuration. Both return the updated project draft.
 
 `PUT /api/workspaces/[id]/project/tasks` creates or updates one task, keyed by its `id`; its JSON body is a task object (including `name`, `input_payload`, and optional task, expectation, and workspace fields). `DELETE /api/workspaces/[id]/project/tasks/[taskId]` removes a task by ID. Both return the updated project draft. To remove an unreadable task file that has no usable ID, use `DELETE /api/workspaces/[id]/project/tasks?path=tasks/<file>.yaml`; the path must be a safe workspace-relative task path.
 
+`POST /api/workspaces/[id]/project/preview` previews a configuration draft without saving it. The JSON body is an `eval.yaml` document as JSON (with `configurations[]`, at most 1 MiB; larger bodies answer `413`). The route starts `micro-eval config preview` with an argv list (no shell), sends the draft over stdin only, and gives it a 20 second timeout (`504` on expiry). It answers `200` with the CLI result, which carries `valid`, `errors` (`{path, message}`, for example `configurations[1].params`), `warnings`, `baseline_id`, and per column the redacted derived `argv` and `differing_dimensions` against the baseline column. A draft with errors is still `200` with `valid: false`. A failed preview maps to `400`, `404` or `502`; a result that does not match the schema answers `502` with a fixed message. Server mode only; it requires `Content-Type: application/json` and `X-Micro-Eval-Member`, works on archived workspaces too (nothing is written), and no declared secret value appears in the response.
+
+`POST /api/workspaces/[id]/project/preview-column` is the preview the component form uses. The JSON body is `{"editing_id": string | null, "configuration"?: object, "defaults_environment"?: object | null}` (at most 1 MiB): the edited column only, with `editing_id` the id of the stored column it replaces (`null` for a new column). Leave out `configuration` to preview the stored columns as they are; `defaults_environment` previews an unsaved project-level environment (`null` previews it removed) for every column. The route starts `micro-eval config preview --column`, which builds the would-be `eval.yaml` from the stored file the way a save does (project settings stay as stored, an unchanged `[REDACTED:NAME]` env value is swapped for the stored value) and previews it, so no project setting and no secret value passes through the browser. The answer is the same as the draft preview plus `edited_index` (position of the edited column; `-1` when no document could be built, for example a legacy or `matrix:` project the forms cannot edit, reported as one document-level error) and `configuration_ids` (the `id` of each stored column in order, `null` for an unreadable entry). Each column in the answer also has an `environment` object with `isolation_level`, `trust_level`, `network_policy` and `resource_limits`, each `{value, source, varies_by_task}`: the effective value and the layer it comes from (`column`, `defaults`, `task` or `builtin`), computed by the same lookup the run plan uses. A limit equal to a declared secret value is shown as `[REDACTED:NAME]`. Status codes, headers and limits are the same as for the draft preview.
+
+`PUT /api/workspaces/[id]/project/defaults` sets or removes `defaults.environment`, server mode only, with the same `X-Micro-Eval-Member` header as the other write routes. The JSON body is `{"environment": object | null}` with the fields `isolation_level`, `trust_level`, `network_policy` and `resource_limits` (`memory_mb`, `cpu_cores`); `null`, or an object with every field empty, removes the key (and the `defaults` section when it becomes empty). The body goes to `micro-eval config set-defaults-environment` over stdin and is validated with the loader's own models, so unknown keys and invalid values are `400`. A `[REDACTED:NAME]` limit that the form sends back unchanged keeps the stored number; a placeholder with no matching stored number, or a new number equal to a declared secret value, is rejected, so a secret is never written. Everything else in `eval.yaml` stays as it is. The answer is the project draft.
+
 All project write routes require `X-Micro-Eval-Member` and `Content-Type: application/json`. They are available only in server mode and only for writable (active) workspaces. Invalid request data returns `400`; missing workspace or entry returns `404`.
 
-**GET /api/workspaces/[id]/trends** — Same shape as the local `/api/trends` route but scoped to this workspace's runs. Accepts `config_id`, `since`, and `limit` query parameters.
+**GET /api/workspaces/[id]/trends** — Same shape as the local `/api/trends` route but scoped to this workspace's runs. Accepts `configuration_id`, `metric`, and `limit` query parameters (`limit` is capped at 200).
 
 ---
 
@@ -632,11 +632,11 @@ Request body:
 |-------|------|----------|-------------|
 | `expected_plan_digest` | string | No | Digest from the plan preview; a changed plan is refused with `409`. The body may be empty. |
 
-Response: `202 Accepted` with the queued job (`job_id`, `status`, `position`, and `plan_digest`). This accepts an asynchronous run; it does not mean execution has finished. `config_overrides` is unsupported and requests containing it return `400 Bad Request`.
+Response: `202 Accepted` with the queued job (`job_id`, `status`, `position`, and `plan_digest`). This accepts an asynchronous run; it does not mean execution has finished. The body is strict: any field other than `expected_plan_digest` (including `config_overrides` and `overrides`) returns `400 Bad Request` and nothing is enqueued.
 
 | Status | Refusal |
 |--------|---------|
-| `400` | `config_overrides` is present, or `expected_plan_digest` is not a 64-character lowercase SHA-256 hex string. |
+| `400` | The body contains an unsupported field (such as `config_overrides` or `overrides`) or parses as something other than a JSON object (an empty or unparseable body is still treated as no digest), or `expected_plan_digest` is not a 64-character lowercase SHA-256 hex string. |
 | `404` | Workspace does not exist. |
 | `409` | Workspace is not active, or the current plan digest differs from `expected_plan_digest`; review a fresh preview before retrying. |
 | `429` | Queue capacity from `server.json` has been reached. |
@@ -650,6 +650,43 @@ A `502` refusal with `error: "failed to build run plan"` and a `detail` field me
 Required headers: `X-Micro-Eval-Member`, `Content-Type: application/json`.
 
 **GET /api/workspaces/[id]/runs/[runId]** — Get a completed run record within a workspace. Same shape as the local `/api/runs/[id]` route.
+
+**GET /api/workspaces/[id]/runs/[runId]/pairwise** — Returns the blind pairwise view for a two-column run: one pair per repetition, each side rendered as `{status, cost, text, truncated}` behind opaque `left`/`right` slots with randomized positions, plus `total_pairs`, `voted_pairs`, `skipped_pairs`, and per-pair `my_vote` once voted. While any pair is unvoted (`state: "blind"`, `reveal: null`) the payload carries no column identities — no configuration ids, names, roles, subjects, or commands. Required header: `X-Micro-Eval-Member`.
+
+**POST /api/workspaces/[id]/runs/[runId]/pairwise** — Records one member's vote as two human evaluation records (winner passes, loser fails; `same` passes both), each carrying `evaluator_meta.pairwise_vote` and a shared comment. Request body:
+
+```json
+{ "pair_id": "<opaque pair id>", "winner": "left | right | same", "comment": "optional, shared by both records",
+  "left_failure_tags": ["optional"], "right_failure_tags": ["optional"] }
+```
+
+`left_failure_tags` and `right_failure_tags` follow the same tag rules as the evaluate route and are keyed by the slot the reviewer saw (never by column identity); each list is stored on the human record of the cell shown on that side. Invalid tags return `400` (or `422` with reason `invalid_failure_tags` from the backend) with a fixed message.
+
+Refusals use fixed messages: `409` when the member already voted on the pair, `404` for an unknown run or pair, and `400` for an invalid payload. Once every pair has been voted, the GET view switches to `state: "revealed"` and includes the slot-to-configuration mapping, after which the compare page fetches the run record itself for the decision summary.
+
+---
+
+### Quick Compare
+
+**POST /api/quick-compare** — Creates a quick-compare workspace from three browser inputs and enqueues it in one step (see [Quick Compare](/guide/quick-compare)). Server mode only; required headers `X-Micro-Eval-Member` and `Content-Type: application/json`. Subject ids normally come from `GET /api/subjects`, but the server does not treat listing membership as the rule: it re-resolves each id through the same root/path/symlink checks as the listing (`lookup`), so an id that a budget-truncated listing omitted can still be accepted — while `project:`-prefixed ids are always refused. Both sides "none" is refused.
+
+```json
+{ "a": "agents-user:my-skill", "b": null, "prompt": "one prompt for both sides", "repetitions": 3 }
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `a`, `b` | string \| null | Yes (both keys) | Subject id from the listing, or `null` for "nothing mounted". At least one side must carry a subject. |
+| `prompt` | string | Yes | Sent verbatim to both columns; 64 KiB UTF-8 byte cap. |
+| `repetitions` | `1 \| 3` | No | Defaults to `1`. Any other value returns `400`. |
+
+Response: `201` with `{workspace_id, job_id, status: "queued", position}`. The browser follows the job with `?then=compare` so the finished job lands on the blind comparison page. Refusals: `400` (validation, with the reason), `429` (queue full — the created `workspace_id` is returned so the run can be enqueued later), `502` (plan build failure), `503` (workspace unavailable). Except for queue-full, every failure rolls the just-created workspace back.
+
+---
+
+### Blind Comparison Page
+
+`/workspace/[id]/run/[runId]/compare` renders the pairwise API above for any finished two-column run (a run that is not exactly two columns shows an explanatory message with a link back to the run page). Before the reveal it offers no links to run details, review, or artifacts; after the last vote it reveals identities, shows the decision summary, and offers **Edit as full project** into the generated workspace's configuration form.
 
 ---
 
@@ -694,6 +731,40 @@ Templates are managed via the CLI (`micro-eval template create/update/delete`) a
 
 ---
 
+### Subject Routes
+
+**GET /api/subjects** — Returns the read-only selectable-subject listing for the Team Server. Server mode only (a local-only UI answers `404`); no `X-Micro-Eval-Member` header is required for this GET. The response is never cached (`Cache-Control: no-store`) and contains no absolute host paths.
+
+```json
+{
+  "schema_version": "1.0",
+  "roots": [
+    { "alias": "claude-user", "available": true, "subject_count": 1, "truncated": false },
+    { "alias": "agents-user", "available": true, "subject_count": 1, "truncated": false },
+    { "alias": "codex-user", "available": false, "subject_count": 0, "truncated": false }
+  ],
+  "subjects": [
+    { "id": "claude-user:review-helper", "alias": "claude-user", "relative_path": "review-helper",
+      "name": "review-helper", "version": "1.2", "digest": "<64 hex>" },
+    { "id": "agents-user:dbs-foo", "alias": "agents-user", "relative_path": "dbs-foo",
+      "name": "dbs-foo", "version": null, "digest": "<64 hex>" }
+  ],
+  "skipped": [
+    { "alias": "claude-user", "relative_path": "dbs-foo", "reason": "symlink" }
+  ],
+  "skipped_truncated": false,
+  "truncated": false
+}
+```
+
+Every `subjects` entry has exactly six fields (`id` is `<alias>:<relative_path>`; `digest` is the content digest, identical for the same skill referenced from different roots). `skipped` lists visible-but-not-selectable entries (symlinks, reserved names, oversized or unreadable candidates) with their own location and a reason — never a symlink target — capped at 500 entries with `skipped_truncated` set when more were dropped. Names matched by a declared secret are redacted (reason `redacted`) and unselectable; directory names the schema cannot carry are replaced by a fixed `<invalid-name>` placeholder so a single bad name never fails the listing. A registered root whose directory is missing answers with `available: false` and an empty list, still `200`. Failures answer `502` with a sanitized `error` message.
+
+**GET /api/harnesses** — Returns the read-only harness catalog (the output of `micro-eval harness list --format json`: `schema_version` and `harnesses`, each with its parameter table). Available in local and server mode; no member header is required. Failures answer `502` with a fixed, sanitized message.
+
+**GET /api/quick-compare/limits** — Returns the tool tier cap the server was started with (`micro-eval serve --quick-compare-max-tools`, default `edit`). Server mode only (otherwise `404`); never cached (`Cache-Control: no-store`). The body is exactly `{ "schema_version": "1.0", "max_tools": "edit" | "web" | "shell" }` and exposes nothing else from the server configuration. A failed read answers `502` with the fixed message `quick compare limits unavailable`.
+
+---
+
 ### Server Status
 
 **GET /api/server/status** — Returns basic server health information.
@@ -708,6 +779,6 @@ Templates are managed via the CLI (`micro-eval template create/update/delete`) a
     "queued": 2,
     "running": 1
   },
-  "ui_version": "0.5.1"
+  "ui_version": "0.6.0"
 }
 ```

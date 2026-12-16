@@ -40,6 +40,7 @@ export default withMermaid(defineConfig({
               items: [
                 { text: 'micro-eval 是什么？', link: '/zh/guide/' },
                 { text: '快速开始', link: '/zh/guide/getting-started' },
+                { text: '快速比较', link: '/zh/guide/quick-compare' },
                 { text: '设计体系', link: '/zh/guide/design-system' },
               ],
             },
@@ -107,6 +108,7 @@ export default withMermaid(defineConfig({
           items: [
             { text: 'What is micro-eval?', link: '/guide/' },
             { text: 'Getting Started', link: '/guide/getting-started' },
+            { text: 'Quick Compare', link: '/guide/quick-compare' },
             { text: 'Design System', link: '/guide/design-system' },
           ],
         },

@@ -15,7 +15,7 @@ micro-eval keeps JSON run files as the **authoritative source of truth**. A deri
 └── index.db                       ← derived, re-buildable from JSON
 ```
 
-The index is updated automatically after each run completes. Existing JSON runs from before v0.3.0 can be imported in one command:
+The index is updated automatically after each run completes. An index created by an earlier version is upgraded the next time it is opened (dimension digests and drift records are filled in from each run's run.json). Existing JSON runs from before v0.3.0 can be imported in one command:
 
 ```bash
 uv run micro-eval index import-json
@@ -23,101 +23,100 @@ uv run micro-eval index import-json
 
 ## Drift-Aware Breakpoints
 
-A **configuration digest** is a hash of the fields that define how a configuration actually executes: `command`, `params`, `repetitions`, and `skills_profile`. The digest is stored alongside each run entry in the index.
+Each run records one digest per **dimension** for every configuration column: `harness`, `model`, `params`, `subject` and `environment`. A digest is a SHA-256 hash of what that dimension contains, and it never contains secret values. The digests are stored alongside each run entry in the index.
 
-When you reuse a configuration id across runs but change its content — for example, pointing it at a new agent command or adjusting its timeout — the digest changes. micro-eval records a **drift breakpoint** between the two runs:
+When you reuse a configuration id across runs and one of its digests changes, micro-eval records a **drift breakpoint** between the two runs, and the later run reports which column and which dimension changed:
 
 ```
-Run 1 (2026-06-10)  Run 2 (2026-06-11)  ⚡ DRIFT  Run 3 (2026-06-14)  Run 4 (2026-06-15)
-[digest: a3f9...]   [digest: a3f9...]             [digest: c1d7...]   [digest: c1d7...]
-                                          ↑
-                              config.command changed
+Run 1               Run 2               ⚡ DRIFT           Run 3
+subject: a3f9...    subject: a3f9...    subject changed    subject: c1d7...
 ```
+
+The run's caveats carry the same information, for example `configuration 'cand' changed in dimension subject (a3f9c2b1→c1d7a412) since run <id>; results may not be comparable across runs`.
 
 ::: warning Do not draw conclusions across breakpoints
-Results before and after a drift breakpoint belong to different configurations — even if the id is the same. Comparing pass rates across a breakpoint is as misleading as comparing two different agents. The trend chart annotates breakpoints visually so you can see exactly where the discontinuity is.
+Results before and after a drift breakpoint belong to different configurations, even if the id is the same. Comparing pass rates across a breakpoint is as misleading as comparing two different agents.
 :::
 
 ### What Triggers a Breakpoint
 
-| Field changed | Breakpoint recorded? |
-|---------------|---------------------|
-| `command` | Yes |
-| `params` | Yes |
-| `repetitions` | Yes |
-| `skills_profile` | Yes |
-| `description` (label only) | No |
-| `environment` variables | No |
+| Change between consecutive runs of a column | Breakpoint recorded? |
+|---------------------------------------------|---------------------|
+| Skill file content (even with the same path) | Yes, `subject` |
+| `agent.command`, `agent.env`, `agent.timeout_s` or `parameters` | Yes, `harness` |
+| Task isolation settings | Yes, `environment` |
+| `repetitions` | No |
+| Configuration `name` or `role` | No |
+
+Only the dimension digests are compared, so settings that belong to no dimension never produce drift. A change in an `agent.env` value shows up as a `harness` change without the value ever appearing in the notice.
+
+::: tip Runs recorded before dimension digests
+Older runs have no per-dimension digests. They are not compared per dimension: a point next to such a run falls back to the whole-run configuration hash (`drift_basis: "legacy"`), which cannot say which dimension changed and also moves when only `repetitions` changes.
+:::
 
 ## Querying Trends via the API
 
-The Next.js local UI exposes a `/api/trends` route that the trend chart page consumes. You can also query it directly for scripting or debugging.
-
-**Required parameter:** `config_id` — the configuration id you want to inspect.
+The Next.js local UI exposes a `/api/trends` route (and `/api/workspaces/[id]/trends` in server mode) that returns the trend series straight from the index. You can query it for scripting or debugging.
 
 ```bash
-curl "http://localhost:3000/api/trends?config_id=my-agent"
+curl "http://localhost:3000/api/trends?configuration_id=my-agent"
 ```
 
-**Example response:**
+Without `configuration_id` the route returns one series per known configuration. Each series looks like this:
 
 ```json
 {
-  "config_id": "my-agent",
-  "series": [
+  "configuration_id": "my-agent",
+  "metric": "pass_rate",
+  "points": [
     {
       "run_id": "run_20260610_143022",
-      "timestamp": "2026-06-10T14:30:22Z",
-      "digest": "a3f9c2b1",
-      "pass_rate": 0.72,
-      "p50_latency_ms": 4200,
-      "p95_latency_ms": 9800,
-      "total_cost_usd": 0.031,
-      "breakpoint_after": false
-    },
-    {
-      "run_id": "run_20260611_090155",
-      "timestamp": "2026-06-11T09:01:55Z",
-      "digest": "a3f9c2b1",
-      "pass_rate": 0.75,
-      "p50_latency_ms": 4100,
-      "p95_latency_ms": 9500,
-      "total_cost_usd": 0.029,
-      "breakpoint_after": true
+      "created_at": "2026-06-10T14:30:22+00:00",
+      "value": 0.72,
+      "verdict": "improved",
+      "confidence": "medium",
+      "drift_break": false,
+      "drift_basis": null,
+      "previous_run_id": null,
+      "drift_dimensions": []
     },
     {
       "run_id": "run_20260614_171843",
-      "timestamp": "2026-06-14T17:18:43Z",
-      "digest": "c1d7a412",
-      "pass_rate": 0.81,
-      "p50_latency_ms": 3700,
-      "p95_latency_ms": 8200,
-      "total_cost_usd": 0.027,
-      "breakpoint_after": false
+      "created_at": "2026-06-14T17:18:43+00:00",
+      "value": 0.81,
+      "verdict": "improved",
+      "confidence": "medium",
+      "drift_break": true,
+      "drift_basis": "dimension",
+      "previous_run_id": "run_20260610_143022",
+      "drift_dimensions": [
+        { "dimension": "subject", "previous_digest": "a3f9...", "current_digest": "c1d7..." }
+      ]
     }
   ],
+  "drift_count": 1,
   "breakpoints": [
     {
-      "after_run_id": "run_20260611_090155",
-      "reason": "digest changed: a3f9c2b1 → c1d7a412",
-      "timestamp": "2026-06-14T17:18:43Z"
+      "run_id": "run_20260614_171843",
+      "previous_run_id": "run_20260610_143022",
+      "created_at": "2026-06-14T17:18:43+00:00",
+      "basis": "dimension",
+      "dimensions": ["subject"]
     }
-  ]
+  ],
+  "dimension_breakpoints": { "subject": ["run_20260614_171843"] }
 }
 ```
+
+`breakpoints` lists every point with `drift_break: true`; `dimension_breakpoints` groups the same runs by changed dimension. A breakpoint whose `basis` is `legacy` has an empty `dimensions` list.
 
 ### Optional Parameters
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `config_id` | *(required)* | The configuration id to query |
-| `since` | *(all runs)* | ISO-8601 timestamp; exclude runs before this date |
+| `configuration_id` | *(all configurations)* | The configuration id to query |
+| `metric` | `pass_rate` | `pass_rate`, `mean_latency_ms` or `total_cost_amount` |
 | `limit` | `50` | Maximum number of runs to return |
-
-```bash
-# Last 10 runs since June 1
-curl "http://localhost:3000/api/trends?config_id=my-agent&since=2026-06-01T00:00:00Z&limit=10"
-```
 
 ## Viewing Trends in the UI
 
@@ -153,7 +152,7 @@ uv run micro-eval run --config eval.yaml
 uv run micro-eval ui
 ```
 
-If `breakpoint_after` is `false` for both runs (same digest), you can directly compare pass rates and latencies.
+If `drift_break` is `false` for the second run (no dimension digest changed), you can directly compare pass rates and latencies.
 
 ### Monitoring Agent Performance Over Time
 
@@ -188,10 +187,10 @@ uv run micro-eval ui
 
 ### Detecting Infrastructure Impact
 
-When you upgrade a model provider, change sandbox configuration, or switch isolation levels, the configuration digest may change — producing a drift breakpoint. Use this as a signal to run a larger repetition set on both sides of the breakpoint to confirm whether any pass rate difference is statistically meaningful.
+When you upgrade a model provider, change sandbox configuration, or switch isolation levels, the `harness`, `model` or `environment` digest may change, producing a drift breakpoint. Use this as a signal to run a larger repetition set on both sides of the breakpoint to confirm whether any pass rate difference is statistically meaningful.
 
-::: tip Configuration digest covers execution, not infrastructure
-Changing your OS sandbox from `os_policy` (Seatbelt) to `logical` (git worktree) does not change the configuration digest, because `isolation_level` is not part of the digest. Only fields that directly affect what the agent receives and does are digested. If you want to compare isolation levels, use separate configuration ids.
+::: tip Environment drift covers declared settings, not runtime downgrades
+The `environment` digest covers the isolation level, trust level and network policy declared by the tasks. Changing a task from `logical` to `os_policy` isolation changes it and produces a breakpoint. A sandbox that was unavailable at run time and silently fell back to `logical` is not a declared change, so it produces no breakpoint; the run's isolation caveat reports it instead.
 :::
 
 ## Rebuilding the Index

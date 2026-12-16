@@ -8,6 +8,8 @@ from typing import Any
 
 from pydantic import ConfigDict, BaseModel, Field, field_validator, model_validator
 
+from micro_eval.models.file_scope import InvalidGlobError, compile_glob, compile_globs
+
 SCHEMA_VERSION = "1.0"
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
 
@@ -76,6 +78,10 @@ class WorkspaceSpec(BaseModel):
     toolchain: ToolchainSpec | None = None
 
 
+FILE_SCOPE_EXPECTATION_TYPES = frozenset({"file_scope", "file_changed", "change_limit"})
+FILE_CHANGE_KINDS = ("any", "added", "modified", "deleted")
+
+
 class ExpectationSpec(BaseModel):
     """Deterministic validation expectation.
 
@@ -110,7 +116,54 @@ class ExpectationSpec(BaseModel):
                 raise ValueError("command expectation requires argv command")
             if any(not isinstance(part, str) or not part for part in self.command):
                 raise ValueError("command expectation argv entries must be non-empty strings")
+        if self.type in FILE_SCOPE_EXPECTATION_TYPES:
+            self._validate_file_scope_expectation()
         return self
+
+    def _validate_file_scope_expectation(self) -> None:
+        """Load-time checks for file_scope / file_changed / change_limit.
+
+        Fields are read from ``extra`` (no typed fields), so the JSON schema
+        is unchanged. Patterns are only compiled for validation; nothing here
+        touches the filesystem.
+        """
+        extra = self.model_extra or {}
+        kind = self.type
+        try:
+            if kind == "file_scope":
+                total = 0
+                for key in ("allowed_files", "readonly_files"):
+                    if key not in extra:
+                        continue
+                    raw = extra[key]
+                    if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
+                        raise ValueError(f"file_scope {key} must be a list of glob strings")
+                    try:
+                        compile_globs(raw)
+                    except InvalidGlobError as exc:
+                        raise ValueError(f"file_scope {key} {exc}") from None
+                    total += len(raw)
+                if total == 0:
+                    raise ValueError(
+                        "file_scope requires a non-empty allowed_files or readonly_files list"
+                    )
+            elif kind == "file_changed":
+                if not isinstance(self.value, str):
+                    raise ValueError("file_changed requires a path glob string")
+                compile_glob(self.value)
+                change = extra.get("change", "any")
+                if not isinstance(change, str) or change not in FILE_CHANGE_KINDS:
+                    raise ValueError(
+                        "file_changed change must be one of: " + ", ".join(FILE_CHANGE_KINDS)
+                    )
+            elif kind == "change_limit":
+                max_files = extra.get("max_files")
+                if isinstance(max_files, bool) or not isinstance(max_files, int):
+                    raise ValueError("change_limit requires an integer max_files")
+                if max_files < 0:
+                    raise ValueError("change_limit max_files must be >= 0")
+        except InvalidGlobError as exc:
+            raise ValueError(f"{kind} path {exc}") from None
 
 
 class RubricSpec(BaseModel):

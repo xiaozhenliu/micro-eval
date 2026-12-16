@@ -12,6 +12,7 @@ import { RunSchema } from "@/lib/schema";
 import type { Run } from "@/lib/schema";
 import { RunEnqueueButton } from "@/components/RunEnqueueButton";
 import { readProjectDraft } from "@/lib/project-api";
+import { invalidEntriesReason } from "@/lib/workspace-setup";
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -44,27 +45,32 @@ function loadWorkspaceRuns(workspaceId: string): Run[] {
 interface SetupCounts {
   configurations: number;
   tasks: number;
-  /** Configuration parse errors plus per-task parse errors (R8, round-6 review). */
-  invalid: number;
+  /** Configuration parse errors (fixed in the Advanced tab). */
+  invalidConfigurations: number;
+  /** Per-task parse errors (fixed in the Tasks tab). */
+  invalidTasks: number;
   readable: boolean;
 }
 
 function loadSetupCounts(workspaceId: string): SetupCounts {
   const wsPath = resolveWorkspacePath(workspaceId);
-  if (!wsPath) return { configurations: 0, tasks: 0, invalid: 0, readable: false };
+  if (!wsPath) return { configurations: 0, tasks: 0, invalidConfigurations: 0, invalidTasks: 0, readable: false };
   try {
     const draft = readProjectDraft(wsPath);
     // Only tasks that parsed cleanly count towards the setup gate; a broken
     // or missing task file would make build-plan fail after Enqueue.
     const usableTasks = draft.tasks.filter((entry) => entry.task !== null && !entry.error).length;
-    // Configuration parse failures and per-task parse errors both make
-    // build-plan fail after Enqueue too; surface their count so the gate
-    // points the user at the Advanced tab instead of just showing 0s
-    // (round-6 review, 2026-09-12).
-    const invalid = draft.configuration_errors.length + draft.tasks.filter((entry) => entry.error).length;
-    return { configurations: draft.configurations.length, tasks: usableTasks, invalid, readable: true };
+    // Both kinds make build-plan fail after Enqueue; keep them separate so the
+    // gate can point at the tab that fixes each one.
+    return {
+      configurations: draft.configurations.length,
+      tasks: usableTasks,
+      invalidConfigurations: draft.configuration_errors.length,
+      invalidTasks: draft.tasks.filter((entry) => entry.error).length,
+      readable: true,
+    };
   } catch {
-    return { configurations: 0, tasks: 0, invalid: 0, readable: false };
+    return { configurations: 0, tasks: 0, invalidConfigurations: 0, invalidTasks: 0, readable: false };
   }
 }
 
@@ -78,11 +84,10 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
   const disabledReason =
     meta.status !== "active"
       ? `Workspace is ${meta.status}; archived workspaces are read-only`
-      : setup.invalid > 0
-      ? `Fix ${setup.invalid} invalid entries in the Advanced tab first`
-      : setup.configurations === 0 || setup.tasks === 0
-        ? "Add at least one configuration and one task first"
-        : undefined;
+      : (invalidEntriesReason(setup) ??
+        (setup.configurations === 0 || setup.tasks === 0
+          ? "Add at least one configuration and one task first"
+          : undefined));
 
   return (
     <div className="space-y-8">
@@ -131,11 +136,19 @@ export default async function WorkspaceDetailPage({ params }: PageProps) {
         >
           Tasks ({setup.tasks})
         </Link>
-        {setup.invalid > 0 && (
+        {setup.invalidConfigurations > 0 && (
           <>
             <span className="text-neutral-600">→</span>
             <Link href={`/workspace/${id}/config?tab=advanced`} className="text-red-400 hover:underline">
-              {setup.invalid} invalid {setup.invalid === 1 ? "entry" : "entries"}
+              {setup.invalidConfigurations} invalid {setup.invalidConfigurations === 1 ? "configuration" : "configurations"}
+            </Link>
+          </>
+        )}
+        {setup.invalidTasks > 0 && (
+          <>
+            <span className="text-neutral-600">→</span>
+            <Link href={`/workspace/${id}/config?tab=tasks`} className="text-red-400 hover:underline">
+              {setup.invalidTasks} invalid {setup.invalidTasks === 1 ? "task file" : "task files"}
             </Link>
           </>
         )}

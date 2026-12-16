@@ -26,6 +26,9 @@ expectations:
     command: ["{python}", "-m", "micro_eval.tools.verify_protected", "--protected-dir", "tests", "--expected-sha256", "32147d22810608165aeff6b46739c7ab6d7f753da3e0a13d2fa70d6290667925"]
     cwd: "page-bounds"
     timeout_s: 60
+  - type: file_scope
+    readonly_files: ["page-bounds/tests/**"]
+    allowed_files: ["page-bounds/page_bounds.py"]
 workspace:
   type: files
   files:

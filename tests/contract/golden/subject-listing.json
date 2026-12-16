@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.0",
+  "roots": [
+    {
+      "alias": "claude-user",
+      "available": true,
+      "subject_count": 1,
+      "truncated": false
+    },
+    {
+      "alias": "agents-user",
+      "available": true,
+      "subject_count": 1,
+      "truncated": false
+    },
+    {
+      "alias": "codex-user",
+      "available": false,
+      "subject_count": 0,
+      "truncated": false
+    }
+  ],
+  "subjects": [
+    {
+      "id": "claude-user:review-helper",
+      "alias": "claude-user",
+      "relative_path": "review-helper",
+      "name": "review-helper",
+      "version": "1.2",
+      "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "id": "agents-user:dbs-foo",
+      "alias": "agents-user",
+      "relative_path": "dbs-foo",
+      "name": "dbs-foo",
+      "version": null,
+      "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  ],
+  "skipped": [
+    {
+      "alias": "claude-user",
+      "relative_path": "dbs-foo",
+      "reason": "symlink"
+    }
+  ],
+  "skipped_truncated": false,
+  "truncated": false
+}

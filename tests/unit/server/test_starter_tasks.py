@@ -80,6 +80,11 @@ def test_each_task_yaml_loads(task_id: str) -> None:
     assert task.workspace.files == [f"fixtures/{task_id}"]
     assert task.expectations[0].type == "command"
     assert task.expectations[0].cwd == task_id
+    # file_scope is the agent-phase check; verify_protected stays as the backstop.
+    scope = task.expectations[1]
+    assert scope.type == "file_scope"
+    assert scope.readonly_files == [f"{task_id}/tests/**"]
+    assert scope.allowed_files == [f"{task_id}/{TASK_MODULES[task_id]}"]
 
 
 @pytest.mark.parametrize("task_id", TASK_IDS)

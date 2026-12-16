@@ -22,6 +22,9 @@ class WorkspaceHandle:
     workspace_type: WorkspaceType = WorkspaceType.blank
     setup_exit_code: int | None = None
     is_remote: bool = False
+    # (workspace-relative path, bytes) of a mounted ``instructions`` subject:
+    # the agent-diff baseline for that one path. In-memory only, never a path.
+    subject_baseline: tuple[str, bytes] | None = None
 
 
 @dataclass(frozen=True)
@@ -55,6 +58,14 @@ class WorkspaceProvider(Protocol):
     Cell execution is asynchronous and cancellation must terminate the owned
     process or sandbox before propagating cancellation. The synchronous
     exec_command method remains a compatibility entry point only.
+
+    Optional file capabilities (GRO-1062, spec §3.2.4): providers that host
+    a remote filesystem may additionally implement ``write_file(handle,
+    path, data, *, mode=0o600)``, ``path_exists(handle, path)`` and
+    ``create_workspace_directory(handle, path, *, exclusive=True)``.
+    ExecutionContext feature-detects them, so local providers (which write
+    host paths directly) are not required to provide them; exclusive
+    directory creation must never overwrite an existing entry.
     """
 
     @property

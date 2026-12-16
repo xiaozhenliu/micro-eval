@@ -3,7 +3,7 @@ title: "micro-eval Testing Guidelines"
 language: en
 authoritative: true
 date: 2026-06-02
-updated_at: 2026-09-27T16:00+08:00
+updated_at: 2026-09-29T12:58+08:00
 status: draft
 type: engineering-guidelines
 tags:
@@ -14,7 +14,7 @@ tags:
 
 # micro-eval Testing Guidelines
 
-The authoritative source for the test architecture is `docs/superpowers/specs/2026-06-02-test-architecture.md`. This document only adds engineering execution principles.
+The authoritative source for the test architecture is `docs/superpowers/specs/testing.md`. This document only adds engineering execution principles.
 
 ## Test Types
 

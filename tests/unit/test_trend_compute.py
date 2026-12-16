@@ -321,3 +321,82 @@ def test_compute_all_trends_uses_metric_kwarg(tmp_path: Path) -> None:
     series = result[0]
     assert series.metric == "mean_latency_ms"
     assert series.points[0].value == pytest.approx(250.0)
+
+
+# ---------------------------------------------------------------------------
+# Per-dimension breakpoints (GRO-1284): trends API contract
+# ---------------------------------------------------------------------------
+
+
+def _dims_record(
+    run_id: str, created_at: str, columns: dict[str, dict[str, str]] | None, **kwargs
+) -> RunRecord:
+    from micro_eval.models.environment import SameStartSnapshot
+
+    record = _make_record(
+        run_id, created_at=created_at, pass_rate=0.5, config_ids=["base", "cand"], **kwargs
+    )
+    if columns is not None:
+        record.same_start_snapshot = SameStartSnapshot(dimension_digests=columns)
+    return record
+
+
+def _column(**overrides: str) -> dict[str, str]:
+    base = {name: name[0] * 64 for name in ("harness", "model", "params", "subject", "environment")}
+    return {**base, **overrides}
+
+
+def test_trends_report_breakpoints_per_column_and_dimension(tmp_path: Path) -> None:
+    store = SqliteStore(tmp_path)
+    runs = [
+        ("run-1", "2026-06-01T10:00:00+00:00", {"base": _column(), "cand": _column()}),
+        ("run-2", "2026-06-02T10:00:00+00:00", {"base": _column(), "cand": _column(subject="x" * 64)}),
+        ("run-3", "2026-06-03T10:00:00+00:00", {
+            "base": _column(), "cand": _column(subject="x" * 64, environment="y" * 64),
+        }),
+    ]
+    for run_id, ts, columns in runs:
+        _index(store, _dims_record(run_id, ts, columns))
+    store.close()
+
+    by_id = {s.configuration_id: s for s in compute_all_trends(tmp_path)}
+
+    assert by_id["base"].breakpoints == []
+    assert by_id["base"].dimension_breakpoints == {}
+    cand = by_id["cand"]
+    assert [(bp.run_id, bp.previous_run_id, bp.basis, bp.dimensions) for bp in cand.breakpoints] == [
+        ("run-2", "run-1", "dimension", ["subject"]),
+        ("run-3", "run-2", "dimension", ["environment"]),
+    ]
+    assert cand.dimension_breakpoints == {"subject": ["run-2"], "environment": ["run-3"]}
+    assert cand.drift_count == 2
+    changes = cand.points[1].drift_dimensions
+    assert changes == [{
+        "dimension": "subject", "previous_digest": "s" * 64, "current_digest": "x" * 64,
+    }]
+
+
+def test_trends_mixing_old_runs_does_not_error(tmp_path: Path) -> None:
+    store = SqliteStore(tmp_path)
+    old = _dims_record("run-1", "2026-06-01T10:00:00+00:00", None, config_hash="h1")
+    old_changed = _dims_record("run-2", "2026-06-02T10:00:00+00:00", None, config_hash="h2")
+    new_a = _dims_record(
+        "run-3", "2026-06-03T10:00:00+00:00", {"base": _column(), "cand": _column()},
+        config_hash="h2",
+    )
+    new_b = _dims_record(
+        "run-4", "2026-06-04T10:00:00+00:00", {"base": _column(), "cand": _column()},
+        config_hash="h3",
+    )
+    for record in (old, old_changed, new_a, new_b):
+        _index(store, record)
+    store.close()
+
+    cand = compute_trend(tmp_path, "cand")
+
+    assert [p.drift_basis for p in cand.points] == [None, "legacy", "legacy", "dimension"]
+    # Old pair: whole-run hash changed. Old -> new pair: hash equal, so no break.
+    # New pair: config_hash moved but no dimension did, so no drift.
+    assert [p.drift_break for p in cand.points] == [False, True, False, False]
+    assert cand.breakpoints[0].dimensions == []
+    assert cand.dimension_breakpoints == {}

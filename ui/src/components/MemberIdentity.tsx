@@ -6,17 +6,17 @@
 // and any other consumer of the X-Micro-Eval-Member identity.
 
 import { useState } from "react";
-import { getMemberName, setMemberName } from "@/lib/member-identity";
+import { setMemberName } from "@/lib/member-identity";
+import { useMemberName } from "@/lib/use-member-name";
 
 export function MemberIdentity() {
-  const [name, setName] = useState(() => getMemberName());
+  const name = useMemberName();
   const [editing, setEditing] = useState(false);
   const [input, setInput] = useState("");
 
   function handleSave() {
     const trimmed = input.trim();
     setMemberName(trimmed);
-    setName(trimmed);
     setEditing(false);
   }
 

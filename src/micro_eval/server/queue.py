@@ -81,15 +81,23 @@ class QueueDB:
                    VALUES (?, ?, ?, ?, 'queued', ?)""",
                 (job_id, workspace_id, owner, plan_json, now),
             )
+            # The position must be counted inside the same write
+            # transaction as the INSERT (codex round-3 review, finding 1):
+            # BEGIN IMMEDIATE holds the database write lock, so a worker
+            # cannot dequeue this job between the insert and the count.
+            # Counting after the commit left a window where a fast worker
+            # flipped the row to 'running' first and the caller received
+            # position 0 — which the browser-side response schema rightly
+            # treats as invalid, turning a successful enqueue into a 502.
+            position = self._conn.execute(
+                "SELECT COUNT(*) as cnt FROM jobs WHERE status = 'queued' AND enqueued_at <= ?",
+                (now,),
+            ).fetchone()["cnt"]
             self._conn.commit()
         except BaseException:
             self._conn.rollback()
             raise
 
-        position = self._conn.execute(
-            "SELECT COUNT(*) as cnt FROM jobs WHERE status = 'queued' AND enqueued_at <= ?",
-            (now,),
-        ).fetchone()["cnt"]
         return {"job_id": job_id, "status": "queued", "position": position}
 
     def dequeue_next(self) -> dict | None:

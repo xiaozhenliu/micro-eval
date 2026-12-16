@@ -310,3 +310,126 @@ def test_load_task_workspace_setup_commands_alias(tmp_path: Path) -> None:
     )
     task = load_task(task_file)
     assert task.workspace.setup == [["echo", "hi"]]
+
+
+# ---------------------------------------------------------------------------
+# Subject parsing and skills_profile deprecation (GRO-1062)
+# ---------------------------------------------------------------------------
+
+SUBJECT_EVAL = """project_name: subjects
+configurations:
+  - id: a
+    name: a
+    agent: {name: echo, command: [cat]}
+    subject:
+      kind: skill
+      path: skills/foo
+      version: "1.2"
+  - id: b
+    name: b
+    agent: {name: echo, command: [cat]}
+"""
+
+
+def _load_from(tmp_path: Path, text: str):
+    config_path = tmp_path / "eval.yaml"
+    config_path.write_text(text, encoding="utf-8")
+    return load_config(config_path)
+
+
+def test_subject_is_parsed_into_configuration(tmp_path: Path) -> None:
+    config = _load_from(tmp_path, SUBJECT_EVAL)
+    subject = config.configurations[0].subject
+    assert subject is not None
+    assert subject.kind.value == "skill"
+    assert subject.root == "project"
+    assert subject.path == "skills/foo"
+    assert subject.version == "1.2"
+    assert config.configurations[1].subject is None
+
+
+def test_subject_digest_uses_legacy_formula_without_subject(tmp_path: Path) -> None:
+    from micro_eval.models.ids import canonical_digest
+
+    config = _load_from(tmp_path, SUBJECT_EVAL)
+    plain = config.configurations[1]
+    legacy_digest = canonical_digest({
+        "id": plain.id,
+        "agent": plain.agent,
+        "skills_profile": plain.skills_profile,
+        "parameters": plain.parameters,
+        "repetitions": plain.repetitions,
+    })
+    assert plain.digest == legacy_digest
+
+    # A project where no configuration declares a subject keeps the exact
+    # pre-subject config_hash: every configuration digests as the old full
+    # model dump without any subject key.
+    subjectless_text = (
+        "project_name: subjects\n"
+        "configurations:\n"
+        "  - id: b\n"
+        "    name: b\n"
+        "    agent: {name: echo, command: [cat]}\n"
+    )
+    subjectless = _load_from(tmp_path, subjectless_text)
+    only = subjectless.configurations[0]
+    assert only.subject is None
+    legacy_hash = canonical_digest({
+        "project_name": subjectless.project_name,
+        "description": subjectless.description,
+        "configurations": [
+            # Component fields (GRO-1285) are omitted while unset, like subject.
+            {
+                key: value for key, value in only.model_dump(mode="json").items()
+                if key not in {"subject", "harness", "model", "params", "environment", "mount"}
+            }
+        ],
+        "tasks": subjectless.tasks,
+        "tasks_dir": subjectless.tasks_dir,
+        "guardrails": subjectless.guardrails,
+        # tested_dimensions (GRO-1282) is omitted from the hash while empty.
+        "evaluation": {
+            key: value
+            for key, value in subjectless.evaluation.model_dump(mode="json").items()
+            if key != "tested_dimensions"
+        },
+        "trace": subjectless.trace,
+        "judge": subjectless.judge,
+    })
+    assert subjectless.config_hash == legacy_hash
+
+
+def test_subject_participates_in_digest_only_when_declared(tmp_path: Path) -> None:
+    config = _load_from(tmp_path, SUBJECT_EVAL)
+    with_subject = config.configurations[0]
+    without = config.configurations[1].model_copy(update={"id": with_subject.id})
+    assert with_subject.digest != without.digest
+
+
+def test_skills_profile_deprecation_warning(tmp_path: Path) -> None:
+    text = SUBJECT_EVAL.replace(
+        "    subject:",
+        "    skills_profile: {profile: x}\n    subject:",
+        1,
+    )
+    config = _load_from(tmp_path, text)
+    assert any(
+        "skills_profile is deprecated" in warning for warning in config.migration_warnings
+    )
+    clean = _load_from(tmp_path, SUBJECT_EVAL)
+    assert not any("skills_profile" in w for w in clean.migration_warnings)
+
+
+def test_subject_literal_validation_rejects_bad_paths(tmp_path: Path) -> None:
+    for bad in ("/abs/skill", "../escape", "skills//x", "C:\\skill", "skills/.git",
+                "skills/.micro-eval/x"):
+        text = SUBJECT_EVAL.replace("path: skills/foo", f"path: {bad}")
+        with pytest.raises(ConfigError, match="subject.path"):
+            _load_from(tmp_path, text)
+
+
+def test_subject_numeric_version_requires_quotes(tmp_path: Path) -> None:
+    text = SUBJECT_EVAL.replace('version: "1.2"', "version: 1.2")
+    with pytest.raises(ConfigError, match="quote numeric versions"):
+        _load_from(tmp_path, text)

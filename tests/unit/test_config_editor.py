@@ -1117,3 +1117,188 @@ def test_fifo_task_file_is_refused_without_blocking(tmp_path):
     thread.join(5.0)
     assert not thread.is_alive(), "draft build blocked on the FIFO"
     assert box["draft"]["tasks"][0]["error"] is not None
+
+
+# ---------------------------------------------------------------------------
+# Subject round-trip through upsert / show (GRO-1062)
+# ---------------------------------------------------------------------------
+
+
+def test_upsert_configuration_roundtrips_subject(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    payload = _agent_payload()
+    payload["subject"] = {"kind": "skill", "path": "skills/foo", "version": "1.2"}
+    upsert_configuration(project, payload)
+
+    raw = load_raw_eval_yaml(project)
+    assert raw["configurations"][0]["subject"] == {
+        "kind": "skill", "root": "project", "path": "skills/foo", "version": "1.2",
+    }
+    draft = build_project_draft(project)
+    assert draft["configurations"][0]["subject"]["path"] == "skills/foo"
+
+
+def test_upsert_configuration_omits_subject_key_when_absent(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    upsert_configuration(project, _agent_payload())
+    text = (project / "eval.yaml").read_text(encoding="utf-8")
+    assert "subject" not in text
+
+
+def test_upsert_noop_save_keeps_yaml_free_of_materialized_defaults(tmp_path: Path) -> None:
+    # Adversarial review finding 2: saving a column through the form without
+    # changing anything must be a semantic (and textual) no-op. The form
+    # round-trips draft defaults (`skills_profile: {}`, `parameters: {}`,
+    # `subject.version: null`), so the writer omits empty-default optional
+    # keys exactly like it already omitted `subject: null`.
+    import yaml as _yaml
+
+    project = _project(tmp_path)
+    (project / "eval.yaml").write_text(
+        "project_name: unnamed\n"
+        "configurations:\n"
+        "  - id: a\n"
+        "    name: A\n"
+        "    agent:\n"
+        "      name: claude-code\n"
+        "      command: [claude]\n"
+        "    subject:\n"
+        "      kind: skill\n"
+        "      root: agents-user\n"
+        "      path: dbs-action\n",
+        encoding="utf-8",
+    )
+    # The payload a no-change form save produces: schema defaults filled in.
+    payload = {
+        "id": "a",
+        "name": "A",
+        "agent": {
+            "name": "claude-code",
+            "command": ["claude"],
+            "input_mode": "stdin",
+            "output_mode": "stdout",
+            "env": {},
+        },
+        "skills_profile": {},
+        "parameters": {},
+        "subject": {"kind": "skill", "root": "agents-user", "path": "dbs-action", "version": None},
+    }
+    upsert_configuration(project, payload)
+
+    after = _yaml.safe_load((project / "eval.yaml").read_text(encoding="utf-8"))
+    entry = after["configurations"][0]
+    assert "skills_profile" not in entry
+    assert "parameters" not in entry
+    assert entry["subject"] == {"kind": "skill", "root": "agents-user", "path": "dbs-action"}
+    # The written text keeps the omitted-key shape (no materialized defaults).
+    text = (project / "eval.yaml").read_text(encoding="utf-8")
+    assert "skills_profile" not in text
+    assert "parameters" not in text
+    assert "version" not in text
+
+
+def test_upsert_noop_save_keeps_column_and_default_environment(tmp_path: Path) -> None:
+    # GRO-1292 review: the payload a no-change form save sends (environment
+    # round-tripped with its null keys) must leave the column and
+    # defaults.environment semantically unchanged.
+    import yaml as _yaml
+
+    project = _project(tmp_path)
+    (project / "eval.yaml").write_text(
+        "project_name: unnamed\n"
+        "defaults:\n"
+        "  environment: {trust_level: untrusted}\n"
+        "configurations:\n"
+        "  - id: a\n"
+        "    name: A\n"
+        "    agent:\n"
+        "      name: echo\n"
+        "      command: [echo]\n"
+        "    environment: {isolation_level: os_policy, network_policy: none}\n",
+        encoding="utf-8",
+    )
+    before = _yaml.safe_load((project / "eval.yaml").read_text(encoding="utf-8"))
+    payload = {
+        "id": "a",
+        "name": "A",
+        "agent": {"name": "echo", "command": ["echo"], "input_mode": "stdin", "output_mode": "stdout", "env": {}},
+        "skills_profile": {},
+        "parameters": {},
+        "subject": None,
+        "environment": {
+            "isolation_level": "os_policy", "trust_level": None,
+            "network_policy": "none", "resource_limits": None,
+        },
+    }
+    upsert_configuration(project, payload)
+
+    after = _yaml.safe_load((project / "eval.yaml").read_text(encoding="utf-8"))
+    assert after["configurations"][0]["environment"] == before["configurations"][0]["environment"]
+    assert after["defaults"] == before["defaults"]
+
+
+def test_upsert_noop_save_keeps_defaults_the_stored_column_never_spelled_out(tmp_path: Path) -> None:
+    # GRO-1297: a hand-written column that omits role / repetitions / agent
+    # defaults stays textually minimal when the form saves it unchanged, for
+    # an argv column and for a component column.
+    import yaml as _yaml
+
+    project = _project(tmp_path)
+    (project / "eval.yaml").write_text(
+        "project_name: unnamed\n"
+        "configurations:\n"
+        "  - id: argv\n"
+        "    name: Argv column\n"
+        "    agent:\n"
+        "      name: echo-agent\n"
+        "      command: [python, echo_agent.py]\n"
+        "  - id: comp\n"
+        "    harness: echo\n"
+        "    agent: {timeout_s: 30}\n",
+        encoding="utf-8",
+    )
+    before = _yaml.safe_load((project / "eval.yaml").read_text(encoding="utf-8"))
+    draft = build_project_draft(project)
+    for column in draft["configurations"]:
+        payload = dict(column)
+        agent = dict(column["agent"])
+        if column["harness"]:
+            for key in ("command", "input_mode", "output_mode"):
+                agent.pop(key, None)
+        payload["agent"] = agent
+        upsert_configuration(project, payload)
+
+    after = _yaml.safe_load((project / "eval.yaml").read_text(encoding="utf-8"))
+    assert after == before
+
+
+def test_upsert_writes_defaults_the_stored_column_spelled_out_or_the_user_changed(tmp_path: Path) -> None:
+    import yaml as _yaml
+
+    project = _project(tmp_path)
+    (project / "eval.yaml").write_text(
+        "project_name: unnamed\n"
+        "configurations:\n"
+        "  - id: a\n"
+        "    name: A\n"
+        "    repetitions: 1\n"
+        "    agent:\n"
+        "      name: echo\n"
+        "      command: [echo]\n"
+        "      timeout_s: 300\n",
+        encoding="utf-8",
+    )
+    upsert_configuration(
+        project,
+        {
+            "id": "a", "name": "A", "role": "baseline", "repetitions": 1,
+            "agent": {"name": "echo", "command": ["echo"], "timeout_s": 300, "env": {}},
+        },
+    )
+    entry = _yaml.safe_load((project / "eval.yaml").read_text(encoding="utf-8"))["configurations"][0]
+    # Spelled out in the stored column: kept. Changed (role): written. Never spelled out and default: absent.
+    assert entry["repetitions"] == 1
+    assert entry["agent"]["timeout_s"] == 300
+    assert entry["role"] == "baseline"
+    assert "env" not in entry["agent"]
+    assert "required_secrets" not in entry["agent"]

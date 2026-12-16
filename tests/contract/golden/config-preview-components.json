@@ -1,0 +1,129 @@
+{
+  "schema_version": "1.0",
+  "valid": true,
+  "errors": [],
+  "warnings": [],
+  "baseline_id": "claude",
+  "columns": [
+    {
+      "id": "claude",
+      "harness": "claude-code",
+      "model": "claude-sonnet-5-5",
+      "params": {
+        "max_turns": 5,
+        "permission_mode": "acceptEdits",
+        "allowed_tools": [
+          "WebSearch",
+          "WebFetch"
+        ]
+      },
+      "argv": [
+        "claude",
+        "-p",
+        "--setting-sources",
+        "project",
+        "--output-format",
+        "json",
+        "--model=claude-sonnet-5-5",
+        "--permission-mode",
+        "acceptEdits",
+        "--max-turns",
+        "5",
+        "--allowedTools",
+        "WebSearch,WebFetch"
+      ],
+      "differing_dimensions": null,
+      "environment": {
+        "isolation_level": {
+          "value": "logical",
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "trust_level": {
+          "value": "trusted",
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "network_policy": {
+          "value": null,
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "resource_limits": {
+          "value": {},
+          "source": "builtin",
+          "varies_by_task": false
+        }
+      }
+    },
+    {
+      "id": "echo",
+      "harness": "echo",
+      "model": null,
+      "params": {},
+      "argv": [
+        "{python}",
+        "-m",
+        "micro_eval.harness.echo_agent"
+      ],
+      "differing_dimensions": [
+        "agent"
+      ],
+      "environment": {
+        "isolation_level": {
+          "value": "logical",
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "trust_level": {
+          "value": "trusted",
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "network_policy": {
+          "value": null,
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "resource_limits": {
+          "value": {},
+          "source": "builtin",
+          "varies_by_task": false
+        }
+      }
+    },
+    {
+      "id": "wrapper",
+      "harness": "custom",
+      "model": null,
+      "params": {},
+      "argv": null,
+      "differing_dimensions": [
+        "agent",
+        "subject"
+      ],
+      "environment": {
+        "isolation_level": {
+          "value": "logical",
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "trust_level": {
+          "value": "trusted",
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "network_policy": {
+          "value": null,
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "resource_limits": {
+          "value": {},
+          "source": "builtin",
+          "varies_by_task": false
+        }
+      }
+    }
+  ]
+}

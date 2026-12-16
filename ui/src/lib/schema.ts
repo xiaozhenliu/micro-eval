@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FailureTagsSchema } from "./failure-tags";
 
 export const ArtifactRefSchema = z.object({
   schema_version: z.string().default("1.0"),
@@ -26,6 +27,40 @@ export const EvidenceItemSchema = z.object({
   metadata: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).default({}),
 });
 
+/**
+ * Subject evidence as persisted by the Python engine (spec §6, decision R2).
+ * Deliberately free-form strings (not SubjectInputSchema): these values are
+ * redacted evidence text, and redaction placeholders must stay readable.
+ */
+export const SubjectEvidenceSchema = z.object({
+  schema_version: z.string().default("1.0"),
+  kind: z.string(),
+  root_alias: z.string(),
+  relative_path: z.string(),
+  name: z.string(),
+  version: z.string().nullable().default(null),
+  digest: z.string(),
+  file_count: z.number().int(),
+  total_bytes: z.number().int(),
+});
+
+export const SubjectMountSchema = SubjectEvidenceSchema.extend({
+  mount_path: z.string(),
+  // instructions only: whether an existing file was replaced, and the sha256
+  // of its previous content (never the content).
+  replaced: z.boolean().nullable().default(null),
+  replaced_sha256: z.string().nullable().default(null),
+});
+
+// Effective environment of one cell (GRO-1292).
+export const EffectiveEnvironmentSchema = z.object({
+  schema_version: z.string().default("1.0"),
+  isolation_level: z.enum(["logical", "os_policy", "container", "vm"]).default("logical"),
+  trust_level: z.enum(["trusted", "semi_trusted", "untrusted", "adversarial"]).default("trusted"),
+  network_policy: z.enum(["full", "allowlist", "none"]).nullable().default(null),
+  resource_limits: z.record(z.string(), z.number()).default({}),
+});
+
 export const SameStartSnapshotSchema = z.object({
   schema_version: z.string().default("1.0"),
   workspace_type: z.string(),
@@ -41,8 +76,15 @@ export const SameStartSnapshotSchema = z.object({
   workspace_map: z.record(z.string(), z.string().nullable()).nullable().default(null),
   sandbox_policy: z.string().nullable().default(null),
   network_policy: z.string().nullable().default(null),
+  // Per configuration, per task effective environment (GRO-1292).
+  environments: z.record(z.string(), z.record(z.string(), EffectiveEnvironmentSchema)).default({}),
   toolchain_fingerprint: z.string().nullable().default(null),
   fixture_digests: z.record(z.string(), z.string()).default({}),
+  // Per-configuration subject content evidence; null = nothing mounted.
+  subjects: z.record(z.string(), SubjectEvidenceSchema.nullable()).default({}),
+  // Per-configuration, per-dimension digests; empty on runs planned before
+  // per-dimension comparability existed (decision status "legacy").
+  dimension_digests: z.record(z.string(), z.record(z.string(), z.string())).default({}),
   timestamp: z.string(),
   caveats: z.array(z.string()).default([]),
 });
@@ -93,12 +135,23 @@ export const EvaluationResultSchema = z.object({
   pass_fail: z.enum(["pass", "fail"]).nullable().default(null),
   score: z.number().nullable().default(null),
   scores: z.record(z.string(), z.number()).default({}),
-  evaluator_meta: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).nullable().default(null),
+  // Mirrors Python's relaxed evaluator_meta (R1): scalar values or exactly
+  // one level of nested scalar dicts (e.g. pairwise_vote, R27).
+  evaluator_meta: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null(), z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))])).nullable().default(null),
   rubric_hash: z.string().nullable().default(null),
   comment: z.string().default(""),
   evidence_refs: z.array(z.string()).default([]),
+  // Failure tags (I9.2 item 6): human review results only; absent in older runs.
+  failure_tags: FailureTagsSchema,
   created_at: z.string().default(""),
 }).superRefine((value, ctx) => {
+  if (value.failure_tags.length > 0 && value.evaluator_type !== "human") {
+    ctx.addIssue({
+      code: "custom",
+      path: ["failure_tags"],
+      message: "failure_tags are only allowed on human evaluations",
+    });
+  }
   // Mirror Python EvaluationResult.pass_fail_requires_evidence: a pass/fail
   // verdict must be backed by at least one evidence reference (#6).
   if (value.pass_fail !== null && value.evidence_refs.length === 0) {
@@ -115,6 +168,11 @@ export const CostMetricSchema = z.object({
   amount: z.number().nullable().default(null),
   currency: z.string().default("USD"),
   source: z.string().default("unavailable"),
+  // Harness catalog id that self-reported the amount (e.g. "claude-code").
+  reporter: z.string().nullable().default(null),
+  // Totals only: cells with an amount / cells summed over (null = unknown).
+  covered_cells: z.number().int().nullable().default(null),
+  total_cells: z.number().int().nullable().default(null),
 });
 
 export const ConfigurationStatsSchema = z.preprocess((value) => {
@@ -154,6 +212,9 @@ export const ConfigurationStatsSchema = z.preprocess((value) => {
 export const AggregationResultSchema = z.preprocess((value) => {
   if (value && typeof value === "object" && !("per_configuration" in value)) {
     const raw = value as Record<string, unknown>;
+    // Only schema_version is reserved: every other key of a legacy mapping is
+    // a configuration id, even one named "total_cost" (run-level totals only
+    // exist in the per_configuration form).
     const { schema_version, ...perConfiguration } = raw;
     return { schema_version: schema_version ?? "1.0", per_configuration: perConfiguration };
   }
@@ -161,6 +222,8 @@ export const AggregationResultSchema = z.preprocess((value) => {
 }, z.object({
   schema_version: z.string().default("1.0"),
   per_configuration: z.record(z.string(), ConfigurationStatsSchema).default({}),
+  // Optional: aggregations written before run-level coverage have no total.
+  total_cost: CostMetricSchema.nullable().optional(),
 }));
 
 
@@ -170,6 +233,7 @@ export const TraceRefSchema = z.object({
   provider: z.string(),
   external_url: z.string().nullable().default(null),
   cost: CostMetricSchema.nullable().default(null),
+  cost_sources: z.array(CostMetricSchema).default([]),
   summary: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).nullable().default(null),
 });
 
@@ -198,6 +262,15 @@ export const ComparisonResultSchema = z.object({
   tasks: z.array(TaskComparisonSchema).default([]),
 });
 
+// Per-dimension comparability of the baseline/candidate columns; null on
+// decisions written before the feature existed.
+export const ComparabilitySchema = z.object({
+  schema_version: z.string().default("1.0"),
+  status: z.enum(["comparable", "not_comparable", "legacy"]),
+  differing_dimensions: z.array(z.string()).default([]),
+  tested_dimensions: z.array(z.string()).nullable().default(null),
+});
+
 export const DecisionReportSchema = z.preprocess((value) => {
   if (value && typeof value === "object") {
     const raw = value as Record<string, unknown>;
@@ -222,6 +295,7 @@ export const DecisionReportSchema = z.preprocess((value) => {
   recommended_action: z.string().default("review evidence"),
   timestamp: z.string().default(""),
   created_at: z.string().default(""),
+  comparability: ComparabilitySchema.nullable().default(null),
 }));
 
 export const CellResultSchema = z.object({
@@ -250,9 +324,20 @@ export const CellResultSchema = z.object({
   trace_refs: z.array(z.string()).default([]),
   cell_snapshot: CellSnapshotSchema.nullable().default(null),
   snapshot_gate_result: SnapshotGateResultSchema.nullable().default(null),
+  // Subject mount evidence; null when nothing was mounted or the mount failed.
+  subject_mount: SubjectMountSchema.nullable().default(null),
   // Conversational evaluation metadata (backward compatible)
   conversation_turns: z.number().int().default(0),
   conversation_ref: z.string().nullable().default(null),
+});
+
+/** Quick compare tool tier confirmations (GRO-1238); booleans and a tier only. */
+export const ToolPermissionsProvenanceSchema = z.object({
+  schema_version: z.string().default("1.0"),
+  confirmed_tools: z.boolean(),
+  confirmed_unsandboxed: z.boolean().default(false),
+  max_tools_at_submit: z.enum(["edit", "web", "shell"]).default("edit"),
+  sandbox_available_at_submit: z.boolean().default(true),
 });
 
 export const ServerContextSchema = z.object({
@@ -263,6 +348,20 @@ export const ServerContextSchema = z.object({
   template_version: z.string().nullable().default(null),
   job_id: z.string(),
   server_name: z.string(),
+  tool_permissions: ToolPermissionsProvenanceSchema.nullable().default(null),
+});
+
+/** Why scheduling stopped before the plan was exhausted (null for every other run). */
+export const StopReasonSchema = z.enum(["budget_exceeded"]);
+
+/**
+ * `evaluation.budget`; the run schema keeps the contract opaque and reads it through this.
+ * Mirrors `BudgetSpec`: a finite number > 0 or null. A stored value that fails
+ * (0, negative) reads as "no limit", as the Python side does.
+ */
+export const BudgetSpecSchema = z.object({
+  schema_version: z.string().default("1.0"),
+  budget_usd: z.number().finite().positive().nullable().default(null),
 });
 
 export const RunSchema = z.object({
@@ -273,6 +372,7 @@ export const RunSchema = z.object({
   created_at: z.string(),
   completed_at: z.string().nullable().default(null),
   failure_reason: z.string().nullable().default(null),
+  stop_reason: StopReasonSchema.nullable().default(null),
   output_dir: z.string(),
   config_hash: z.string().default(""),
   tasks: z.array(z.string()).default([]),
@@ -346,4 +446,21 @@ export type ConfigurationStats = z.infer<typeof ConfigurationStatsSchema>;
 export type AggregationResult = z.infer<typeof AggregationResultSchema>;
 export type CellResult = z.infer<typeof CellResultSchema>;
 export type DecisionReport = z.infer<typeof DecisionReportSchema>;
+export type Comparability = z.infer<typeof ComparabilitySchema>;
 export type Run = z.infer<typeof RunSchema>;
+
+/**
+ * Comparability to display for a run. Decisions stored before per-dimension
+ * comparability existed carry none; when the snapshot also has no dimension
+ * digests the run is ``legacy`` (architecture.md section 7). The decision may
+ * come from run.json or the sibling decision.json, so this is derived after
+ * both are merged rather than inside RunSchema.
+ */
+export function effectiveComparability(run: Run): Comparability | null {
+  const decision = run.decision;
+  if (!decision) return null;
+  if (decision.comparability) return decision.comparability;
+  const digests = run.same_start_snapshot?.dimension_digests ?? {};
+  if (Object.keys(digests).length > 0) return null;
+  return { schema_version: "1.0", status: "legacy", differing_dimensions: [], tested_dimensions: null };
+}

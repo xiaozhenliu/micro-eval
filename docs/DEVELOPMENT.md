@@ -5,7 +5,7 @@ authoritative: true
 doc_type: guide
 status: active
 created_at: 2026-09-27T15:56+08:00
-updated_at: 2026-09-27T15:56+08:00
+updated_at: 2026-09-29T13:01+08:00
 owner: micro-eval maintainers
 ---
 
@@ -14,9 +14,10 @@ owner: micro-eval maintainers
 This is the engineering entry point. Authoritative engineering guidelines live in `docs/engineering/`. A Chinese companion translation (`DEVELOPMENT.zh-CN.md`) exists for human reading; this English file is authoritative, and agents must follow it rather than any translation.
 
 **Internal design docs** (developer reference):
-- `docs/superpowers/specs/2026-06-02-unicorn-design.md` — long-term architecture
-- `docs/superpowers/specs/2026-06-02-unicorn-design.md` §9–§10 — current implementation scope (the historical MVP profile is archived at `docs/_archive/2026-06-02-mvp-profile.md`)
-- `docs/superpowers/specs/2026-06-02-test-architecture.md` — test architecture
+- `micro-eval-prd.md` — product requirements and approval boundaries (development checkout only); technical contracts follow below
+- `docs/superpowers/specs/architecture.md` — long-term architecture
+- `docs/superpowers/specs/architecture.md` §9–§10 — historical MVP projection and implementation context; use CHANGELOG/release evidence for shipped capabilities (the historical MVP profile is archived at `docs/_archive/2026-06-02-mvp-profile.md`)
+- `docs/superpowers/specs/testing.md` — test architecture
 
 **User documentation site** (`site/`):
 - Organization: Get Started → Using micro-eval → Advanced → Reference

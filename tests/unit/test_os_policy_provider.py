@@ -20,6 +20,7 @@ from __future__ import annotations
 import platform
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -683,3 +684,117 @@ class TestSeatbeltCreateMethod:
         handle = provider.create(spec, cell_id="sb-net-none", run_id="test-run")
         assert handle.metadata["network_policy"] == "none"
         provider.cleanup(handle)
+
+
+# ---------------------------------------------------------------------------
+# Opt-in shell sandbox profile for Claude Code's Bash tool (GRO-1236)
+# ---------------------------------------------------------------------------
+
+
+class TestShellSandboxProfile:
+    def test_default_seatbelt_profile_is_byte_identical(self) -> None:
+        """Regression guard: without an opt-in profile the output must not change."""
+        # Literal output of the pre-GRO-1236 implementation (including its
+        # inherited indentation quirk when two write rules are interpolated).
+        expected = (
+            '        (version 1)\n        (deny default)\n        (allow process*)\n'
+            '        (allow sysctl*)\n        (allow mach*)\n        (allow signal)\n'
+            '        (allow file-read*)\n        (allow file-write* (subpath "/w/ws"))\n'
+            '(allow file-write* (subpath "/w/.micro-eval-io-x"))\n'
+            '        (allow file-write-data (literal "/dev/null"))\n'
+            '        (allow file-write-data (literal "/dev/dtracehelper"))\n'
+            '        (allow network*)\n'
+        )
+        expected_none = (
+            '(version 1)\n(deny default)\n(allow process*)\n(allow sysctl*)\n(allow mach*)\n'
+            '(allow signal)\n(allow file-read*)\n(allow file-write* (subpath "/w/ws"))\n'
+            '(allow file-write-data (literal "/dev/null"))\n'
+            '(allow file-write-data (literal "/dev/dtracehelper"))\n(deny network*)\n'
+        )
+        assert _build_seatbelt_profile(Path("/w/ws"), "none") == expected_none
+        assert _build_seatbelt_profile(Path("/w/ws"), "full", Path("/w/.micro-eval-io-x")) == expected
+
+    def test_fixed_list_has_no_host_home_paths(self) -> None:
+        from micro_eval.engine.providers import os_policy
+
+        for paths in os_policy._PROFILE_EXTRA_WRITE_PATHS.values():
+            assert all(".claude" not in str(path) for path in paths)
+
+    def _handle(self, tmp_path: Path, level: IsolationLevel = IsolationLevel.os_policy) -> WorkspaceHandle:
+        ws = tmp_path / "ws"
+        io = tmp_path / ".micro-eval-io-t"
+        ws.mkdir(exist_ok=True)
+        (io / ".tmp").mkdir(parents=True, exist_ok=True)
+        return WorkspaceHandle(
+            workspace_path=ws, provider_name="seatbelt", isolation_level=level,
+            metadata={"output_path": str(io), "network_policy": "full"},
+        )
+
+    def test_enable_rejects_unknown_profile_and_logical_handle(self, tmp_path: Path) -> None:
+        from micro_eval.engine.providers.os_policy import enable_shell_profile
+
+        with pytest.raises(WorkspaceProviderError, match="unknown"):
+            enable_shell_profile(self._handle(tmp_path), "../../etc")
+        with pytest.raises(WorkspaceProviderError, match="os_policy"):
+            enable_shell_profile(self._handle(tmp_path, IsolationLevel.logical))
+
+    def test_execute_injects_private_tmp_only_when_requested(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from micro_eval.engine.providers.os_policy import enable_shell_profile
+
+        provider = SeatbeltProvider(tmp_path)
+        handle = self._handle(tmp_path)
+        seen: list[ExecutionRequest] = []
+
+        async def fake(request: ExecutionRequest) -> CommandResult:
+            seen.append(request)
+            return CommandResult(exit_code=0)
+
+        with patch("micro_eval.engine.providers.os_policy.run_process", side_effect=fake):
+            asyncio.run(provider.execute(handle, ExecutionRequest(argv=["true"], env={"A": "1"})))
+            enable_shell_profile(handle)
+            asyncio.run(provider.execute(handle, ExecutionRequest(argv=["true"], env={"A": "1"})))
+        assert "CLAUDE_CODE_TMPDIR" not in (seen[0].env or {})
+        assert seen[1].env == {"A": "1", "CLAUDE_CODE_TMPDIR": str(tmp_path / ".micro-eval-io-t" / ".tmp")}
+        assert handle.metadata["sandbox_profile"] == "claude_code_shell"
+
+    def test_tampered_profile_metadata_is_rejected(self, tmp_path: Path) -> None:
+        import asyncio
+
+        provider = SeatbeltProvider(tmp_path)
+        handle = self._handle(tmp_path)
+        handle.metadata["sandbox_profile"] = "everything"
+        with pytest.raises(WorkspaceProviderError, match="unknown"):
+            asyncio.run(provider.execute(handle, ExecutionRequest(argv=["true"])))
+
+    def test_extra_write_paths_reach_both_builders(self, tmp_path: Path) -> None:
+        extra = tmp_path / "extra"
+        extra.mkdir()
+        assert f'(subpath "{extra}")' in _build_seatbelt_profile(tmp_path, "full", extra_write_paths=(extra,))
+        argv = _build_bwrap_argv(tmp_path, "full", ["echo"], extra_write_paths=(extra,))
+        assert argv[argv.index("--bind", argv.index(str(tmp_path)) + 1) + 1] == str(extra)
+
+    @pytest.mark.skipif(
+        platform.system() != "Darwin" or shutil.which("sandbox-exec") is None, reason="Seatbelt only",
+    )
+    def test_real_seatbelt_profile_allows_private_tmp_and_blocks_outside(self, tmp_path: Path) -> None:
+        import asyncio
+        import os
+
+        from micro_eval.engine.providers.os_policy import enable_shell_profile
+
+        provider = SeatbeltProvider(tmp_path)
+        handle = self._handle(tmp_path.resolve())
+        enable_shell_profile(handle)
+        outside = tmp_path.resolve() / "outside.txt"
+        code = (
+            "import os,sys;t=os.environ['CLAUDE_CODE_TMPDIR'];open(t+'/ok','w').write('1');"
+            f"\ntry:\n open({str(outside)!r},'w');sys.exit(3)\nexcept PermissionError:\n sys.exit(0)"
+        )
+        result = asyncio.run(provider.execute(handle, ExecutionRequest(
+            argv=[sys.executable, "-c", code], env={"PATH": os.environ.get("PATH", "")},
+        )))
+        assert result.exit_code == 0, result.stderr
+        assert not outside.exists()
+        assert (tmp_path / ".micro-eval-io-t" / ".tmp" / "ok").exists()

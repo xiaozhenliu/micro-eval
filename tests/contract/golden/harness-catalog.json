@@ -1,0 +1,112 @@
+{
+  "schema_version": "1.0",
+  "harnesses": [
+    {
+      "id": "claude-code",
+      "display_name": "Claude Code",
+      "params": [
+        {
+          "name": "max_turns",
+          "type": "integer",
+          "default": 10,
+          "choices": [],
+          "minimum": 1,
+          "maximum": 200,
+          "description": "Maximum agent turns (--max-turns)."
+        },
+        {
+          "name": "permission_mode",
+          "type": "enum",
+          "default": "acceptEdits",
+          "choices": [
+            "acceptEdits",
+            "default",
+            "plan"
+          ],
+          "minimum": null,
+          "maximum": null,
+          "description": "Permission mode (--permission-mode)."
+        },
+        {
+          "name": "allowed_tools",
+          "type": "enum_list",
+          "default": [],
+          "choices": [
+            "WebSearch",
+            "WebFetch",
+            "Bash"
+          ],
+          "minimum": null,
+          "maximum": null,
+          "description": "Extra tools allowed without prompting (--allowedTools)."
+        }
+      ],
+      "supported_subject_kinds": [
+        "skill",
+        "prompt",
+        "instructions"
+      ],
+      "model_suggestions": [
+        "sonnet",
+        "opus",
+        "haiku",
+        "claude-sonnet-5-5"
+      ],
+      "accepts_model": true,
+      "cost_self_report": true
+    },
+    {
+      "id": "codex-cli",
+      "display_name": "Codex CLI",
+      "params": [
+        {
+          "name": "sandbox",
+          "type": "enum",
+          "default": "workspace-write",
+          "choices": [
+            "read-only",
+            "workspace-write"
+          ],
+          "minimum": null,
+          "maximum": null,
+          "description": "Codex's own sandbox for model-run commands (-s)."
+        }
+      ],
+      "supported_subject_kinds": [
+        "skill",
+        "instructions"
+      ],
+      "model_suggestions": [
+        "gpt-5.5",
+        "gpt-5.4",
+        "gpt-5.4-mini"
+      ],
+      "accepts_model": true,
+      "cost_self_report": false
+    },
+    {
+      "id": "echo",
+      "display_name": "Echo (deterministic fixture)",
+      "params": [],
+      "supported_subject_kinds": [
+        "skill"
+      ],
+      "model_suggestions": [],
+      "accepts_model": false,
+      "cost_self_report": false
+    },
+    {
+      "id": "custom",
+      "display_name": "Custom command",
+      "params": [],
+      "supported_subject_kinds": [
+        "skill",
+        "prompt",
+        "instructions"
+      ],
+      "model_suggestions": [],
+      "accepts_model": false,
+      "cost_self_report": false
+    }
+  ]
+}

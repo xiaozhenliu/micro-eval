@@ -101,8 +101,10 @@ def build_agent_command(
                 "--skip-git-repo-check",
                 "--sandbox",
                 "workspace-write",
-                "--ask-for-approval",
-                "never",
+                # -a/--ask-for-approval is a top-level codex option and is
+                # rejected after "exec"; the config override is accepted.
+                "-c",
+                'approval_policy="never"',
                 "-C",
                 str(repo_dir),
                 "-o",

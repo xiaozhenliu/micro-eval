@@ -16,6 +16,7 @@ import pytest
 from typer.testing import CliRunner
 
 from micro_eval.cli.main import app
+from micro_eval.config.loader import SKILLS_PROFILE_DEPRECATED_MARKER
 from micro_eval.config.planner import build_workspace_plan
 from micro_eval.engine import git_refs as git_refs_module
 from micro_eval.engine.git_refs import INVALID_GIT_REF_HINT
@@ -349,8 +350,10 @@ def test_admission_digest_covers_workspace_source_contents(
     (ws_dir / "src" / "a.py").write_text("print(1)\n")
     previewed = preview_workspace_run(manager, ws_id)["plan_digest"]
     # Baseline captured before GRO-576: source validation must not change a
-    # valid plan's admission digest.
-    assert previewed == "a84a6795cccf20fe766985fd6d25f5395470ed891c9439e8a9dd890a5fe16098"
+    # valid plan's admission digest. Re-captured for GRO-1282, which adds
+    # SameStartSnapshot.dimension_digests and evaluation.tested_dimensions to
+    # every plan; those two new plan fields are the only change.
+    assert previewed == "9a0f0164d954f51502dd82ca2480dc1fce917e274a224e5b0835f3e85d0db8ce"
     assert previewed == preview_workspace_run(manager, ws_id)["plan_digest"]
 
     (ws_dir / "src" / "a.py").write_text("print(2)\n")
@@ -688,3 +691,191 @@ def test_fifo_as_task_file_is_refused_without_blocking(tmp_path: Path) -> None:
     with pytest.raises(EnqueueRefused) as info:
         _run_with_timeout(lambda: preview_workspace_run(manager, ws_id), 5.0)
     assert info.value.kind == "plan_build_failed"
+
+
+# ---------------------------------------------------------------------------
+# Subject admission (GRO-1062)
+# ---------------------------------------------------------------------------
+
+SUBJECT_CONFIG_TEMPLATE = (
+    "project_name: x\n"
+    "configurations:\n"
+    "  - id: a\n"
+    "    name: a\n"
+    "    agent:\n"
+    "      name: a\n"
+    "      command: [cat]\n"
+    "    subject:\n"
+    "      kind: skill\n"
+    "      path: {path}\n"
+    "tasks:\n"
+    "  - tasks/t.yaml\n"
+)
+
+
+def _subject_workspace(tmp_path: Path, path: str = "skills/marker-skill") -> tuple[WorkspaceManager, str, Path]:
+    manager, ws_id, ws_dir = _workspace(tmp_path)
+    (ws_dir / "eval.yaml").write_text(SUBJECT_CONFIG_TEMPLATE.format(path=path))
+    skills = ws_dir / "skills" / "marker-skill"
+    skills.mkdir(parents=True)
+    (skills / "SKILL.md").write_text("---\\nname: marker-skill\\n---\\nbody\\n")
+    (skills / "notes.txt").write_text("note\\n")
+    return manager, ws_id, ws_dir
+
+
+def test_admission_digest_covers_subject_content(tmp_path: Path) -> None:
+    manager, ws_id, ws_dir = _subject_workspace(tmp_path)
+    before = preview_workspace_run(manager, ws_id)["plan_digest"]
+    after_same = preview_workspace_run(manager, ws_id)["plan_digest"]
+    assert before == after_same
+    (ws_dir / "skills" / "marker-skill" / "notes.txt").write_text("edited\\n")
+    assert preview_workspace_run(manager, ws_id)["plan_digest"] != before
+
+
+def test_subject_digest_rejects_symlink_before_queue(tmp_path: Path) -> None:
+    manager, ws_id, ws_dir = _subject_workspace(tmp_path)
+    real = ws_dir / "skills" / "real-skill"
+    (ws_dir / "skills" / "marker-skill").rename(real)
+    (ws_dir / "skills" / "marker-skill").symlink_to(real, target_is_directory=True)
+    with pytest.raises(EnqueueRefused) as excinfo:
+        preview_workspace_run(manager, ws_id)
+    assert excinfo.value.kind == "plan_build_failed"
+    assert str(ws_dir) not in json.dumps(excinfo.value.payload)
+
+
+def test_declared_secret_in_subject_path_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    secret = "sk-secret-subject-path"
+    monkeypatch.setenv("MICRO_EVAL_SECRET_SUBJECT", secret)
+    manager, ws_id, ws_dir = _subject_workspace(tmp_path, path=f"skills/{secret}")
+    with pytest.raises(EnqueueRefused) as excinfo:
+        preview_workspace_run(manager, ws_id)
+    assert excinfo.value.kind == "plan_build_failed"
+    payload_text = json.dumps(excinfo.value.payload)
+    assert secret not in payload_text
+    # A missing subject is refused before any plan is persisted; the secret
+    # value is masked by _safe_detail even in the not-found message.
+
+
+def test_declared_secret_in_existing_subject_path_never_enters_queue(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    secret = "sk-secret-subject-dir"
+    monkeypatch.setenv("MICRO_EVAL_SECRET_SUBJECT", secret)
+    manager, ws_id, ws_dir = _subject_workspace(tmp_path, path=f"skills/{secret}")
+    # The directory really exists, so plan building succeeds and the declared
+    # secret check on the persisted plan is what refuses admission.
+    skilled = ws_dir / "skills" / secret
+    skilled.mkdir(parents=True, exist_ok=True)
+    (skilled / "SKILL.md").write_text("---\n---\nbody\n")
+    with pytest.raises(EnqueueRefused) as excinfo:
+        preview_workspace_run(manager, ws_id)
+    assert excinfo.value.kind == "plan_build_failed"
+    payload_text = json.dumps(excinfo.value.payload)
+    assert secret not in payload_text
+    assert "MICRO_EVAL_SECRET_SUBJECT" in payload_text
+
+
+def test_subject_from_server_root_uses_server_json_roots(tmp_path: Path) -> None:
+    """GRO-1063: Team Server preview resolves external roots from server.json."""
+    from micro_eval.server.subject_roots import (
+        subject_roots_setting_from_flags,
+        write_subject_roots_setting,
+    )
+
+    external = tmp_path / "team-skills"
+    external.mkdir()
+    (external / "marker-skill").mkdir()
+    (external / "marker-skill" / "SKILL.md").write_text("---\n---\nbody\n")
+    manager, ws_id, ws_dir = _workspace(tmp_path)
+    write_subject_roots_setting(
+        tmp_path / "data" / "server.json",
+        subject_roots_setting_from_flags([f"team={external}"]),
+    )
+    (ws_dir / "eval.yaml").write_text(
+        SUBJECT_CONFIG_TEMPLATE.format(path="marker-skill").replace(
+            "    subject:\n", "    subject:\n      root: team\n"
+        ).replace("skills/marker-skill", "marker-skill")
+    )
+    preview = preview_workspace_run(manager, ws_id)
+    evidence = preview["plan"]["same_start_snapshot"]["subjects"]["a"]
+    assert evidence["root_alias"] == "team"
+    assert str(external) not in json.dumps(preview["plan"])
+
+
+def test_subject_with_undeclared_server_root_refuses_with_relative_path(
+    tmp_path: Path,
+) -> None:
+    from micro_eval.server.subject_roots import (
+        subject_roots_setting_from_flags,
+        write_subject_roots_setting,
+    )
+
+    external = tmp_path / "team-skills"
+    external.mkdir()
+    manager, ws_id, ws_dir = _workspace(tmp_path)
+    write_subject_roots_setting(
+        tmp_path / "data" / "server.json",
+        subject_roots_setting_from_flags([f"other={external}"]),
+    )
+    (ws_dir / "eval.yaml").write_text(
+        SUBJECT_CONFIG_TEMPLATE.format(path="marker-skill")
+        .replace("    subject:\n", "    subject:\n      root: team\n")
+        .replace("skills/marker-skill", "marker-skill")
+    )
+    with pytest.raises(EnqueueRefused) as excinfo:
+        preview_workspace_run(manager, ws_id)
+    assert excinfo.value.kind == "plan_build_failed"
+    detail = excinfo.value.payload["detail"]
+    assert "is not declared" in detail
+    # The unified message keeps the alias and the declared-root list only.
+    assert "team" in detail and "other" in detail
+    assert str(tmp_path) not in detail
+
+
+def test_invalid_server_roots_registration_refuses_admission(tmp_path: Path) -> None:
+    manager, ws_id, ws_dir = _workspace(tmp_path)
+    (tmp_path / "data" / "server.json").write_text(json.dumps({
+        "schema_version": "1.0",
+        "subject_roots": {"mode": "explicit", "roots": [{"alias": "team"}]},
+    }))
+    with pytest.raises(EnqueueRefused) as excinfo:
+        preview_workspace_run(manager, ws_id)
+    assert excinfo.value.kind == "plan_build_failed"
+    assert excinfo.value.payload["detail"] == "server subject roots are invalid"
+
+
+def test_skills_profile_deprecation_warning_is_invisible_to_admission_digest(
+    tmp_path: Path,
+) -> None:
+    # Review finding 5: the new derived skills_profile deprecation warning
+    # must not, on its own, change the admission digest of an old plan (R4).
+    manager, ws_id, ws_dir = _workspace(tmp_path)
+    (ws_dir / "eval.yaml").write_text(CONFIG.replace(
+        "      command: [cat]\n",
+        "      command: [cat]\n    skills_profile: {profile: x}\n",
+    ))
+    plan = build_workspace_plan(ws_dir, strict_paths=True)
+    marker = SKILLS_PROFILE_DEPRECATED_MARKER
+    assert any(marker in warning for warning in plan.migration_warnings)
+    without_warning = plan.model_copy(update={"migration_warnings": [
+        warning for warning in plan.migration_warnings if marker not in warning
+    ]})
+    assert plan_admission_digest(plan, ws_dir) == plan_admission_digest(without_warning, ws_dir)
+
+
+def test_enqueue_refuses_task_listed_twice(tmp_path: Path) -> None:
+    # GRO-1265: the same task file listed twice would double every cell.
+    manager, ws_id, ws_dir = _workspace(tmp_path)
+    (ws_dir / "eval.yaml").write_text(CONFIG + "  - tasks/t.yaml\n")
+    with pytest.raises(EnqueueRefused) as info:
+        enqueue_workspace_run(manager, ws_id, "alice")
+    assert info.value.kind == "plan_build_failed"
+    assert "duplicate task in one run" in info.value.payload["detail"]
+    assert _jobs(manager) == []
+
+
+def test_enqueue_refuses_two_files_with_same_task_id(tmp_path: Path) -> None:
+    manager, ws_id, ws_dir = _workspace(tmp_path)
+    (ws_dir / "tasks" / "u.yaml").write_text(TASK)
+    (ws_dir / "eval.yaml").write_text(CONFIG + "  - tasks/u.yaml\n")
+    with pytest.raises(EnqueueRefused) as info:
+        enqueue_workspace_run(manager, ws_id, "alice")
+    assert "duplicate task id in one run: t" in info.value.payload["detail"]

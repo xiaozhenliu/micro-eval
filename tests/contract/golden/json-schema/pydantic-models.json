@@ -1,0 +1,4461 @@
+{
+  "BlindPairwiseView": {
+    "$defs": {
+      "BlindPairView": {
+        "additionalProperties": false,
+        "properties": {
+          "pair_id": {
+            "type": "string"
+          },
+          "index": {
+            "type": "integer"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "repetition": {
+            "type": "integer"
+          },
+          "voted": {
+            "type": "boolean"
+          },
+          "blocked": {
+            "default": false,
+            "type": "boolean"
+          },
+          "my_vote": {
+            "anyOf": [
+              {
+                "enum": [
+                  "left",
+                  "right",
+                  "same"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "left": {
+            "$ref": "#/$defs/BlindSideView"
+          },
+          "right": {
+            "$ref": "#/$defs/BlindSideView"
+          }
+        },
+        "required": [
+          "pair_id",
+          "index",
+          "task_id",
+          "repetition",
+          "voted",
+          "left",
+          "right"
+        ],
+        "type": "object"
+      },
+      "BlindSideView": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "pass",
+              "fail",
+              "error",
+              "timeout"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "text_source": {
+            "enum": [
+              "output",
+              "stdout",
+              "none"
+            ],
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "original_bytes": {
+            "type": "integer"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SideCost"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "status",
+          "text",
+          "text_source",
+          "truncated",
+          "original_bytes"
+        ],
+        "type": "object"
+      },
+      "PairReveal": {
+        "additionalProperties": false,
+        "properties": {
+          "pairs": {
+            "items": {
+              "$ref": "#/$defs/PairRevealEntry"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "PairRevealEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "pair_id": {
+            "type": "string"
+          },
+          "left": {
+            "$ref": "#/$defs/PairRevealSide"
+          },
+          "right": {
+            "$ref": "#/$defs/PairRevealSide"
+          }
+        },
+        "required": [
+          "pair_id",
+          "left",
+          "right"
+        ],
+        "type": "object"
+      },
+      "PairRevealSide": {
+        "additionalProperties": false,
+        "properties": {
+          "configuration_id": {
+            "type": "string"
+          },
+          "configuration_name": {
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "configuration_id",
+          "configuration_name"
+        ],
+        "type": "object"
+      },
+      "SideCost": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "currency": {
+            "maxLength": 16,
+            "type": "string"
+          },
+          "source": {
+            "maxLength": 120,
+            "type": "string"
+          },
+          "reporter": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "amount",
+          "currency",
+          "source"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "schema_version": {
+        "default": "1.0",
+        "type": "string"
+      },
+      "state": {
+        "enum": [
+          "blind",
+          "revealed"
+        ],
+        "type": "string"
+      },
+      "total_pairs": {
+        "type": "integer"
+      },
+      "voted_pairs": {
+        "type": "integer"
+      },
+      "skipped_pairs": {
+        "type": "integer"
+      },
+      "pairs": {
+        "items": {
+          "$ref": "#/$defs/BlindPairView"
+        },
+        "type": "array"
+      },
+      "reveal": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PairReveal"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      }
+    },
+    "required": [
+      "state",
+      "total_pairs",
+      "voted_pairs",
+      "skipped_pairs"
+    ],
+    "type": "object"
+  },
+  "ConfigurationSpec": {
+    "$defs": {
+      "AgentSpec": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "command": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "input_mode": {
+            "$ref": "#/$defs/InputMode",
+            "default": "stdin"
+          },
+          "output_mode": {
+            "$ref": "#/$defs/OutputMode",
+            "default": "stdout"
+          },
+          "timeout_s": {
+            "default": 300.0,
+            "type": "number"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "required_secrets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "command"
+        ],
+        "type": "object"
+      },
+      "EnvironmentSpec": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "isolation_level": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/IsolationLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "trust_level": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TrustLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "network_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NetworkPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "resource_limits": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResourceLimits"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "InputMode": {
+        "enum": [
+          "stdin",
+          "file"
+        ],
+        "type": "string"
+      },
+      "InstructionsMountSpec": {
+        "properties": {
+          "target_file": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_file"
+        ],
+        "type": "object"
+      },
+      "IsolationLevel": {
+        "enum": [
+          "logical",
+          "os_policy",
+          "container",
+          "vm"
+        ],
+        "type": "string"
+      },
+      "MountSpec": {
+        "properties": {
+          "skill": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SkillMountSpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/InstructionsMountSpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PromptMountSpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "NetworkPolicy": {
+        "enum": [
+          "full",
+          "allowlist",
+          "none"
+        ],
+        "type": "string"
+      },
+      "OutputMode": {
+        "enum": [
+          "stdout",
+          "file",
+          "directory"
+        ],
+        "type": "string"
+      },
+      "PromptMountSpec": {
+        "properties": {},
+        "type": "object"
+      },
+      "ResourceLimits": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "cpu_cores": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "SkillMountSpec": {
+        "properties": {
+          "target_dir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_dir"
+        ],
+        "type": "object"
+      },
+      "SubjectKind": {
+        "enum": [
+          "skill",
+          "prompt",
+          "instructions"
+        ],
+        "type": "string"
+      },
+      "SubjectSpec": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/$defs/SubjectKind"
+          },
+          "root": {
+            "default": "project",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "kind",
+          "path"
+        ],
+        "type": "object"
+      },
+      "TrustLevel": {
+        "enum": [
+          "trusted",
+          "semi_trusted",
+          "untrusted",
+          "adversarial"
+        ],
+        "type": "string"
+      }
+    },
+    "properties": {
+      "schema_version": {
+        "default": "1.0",
+        "type": "string"
+      },
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "agent": {
+        "$ref": "#/$defs/AgentSpec"
+      },
+      "repetitions": {
+        "default": 1,
+        "type": "integer"
+      },
+      "role": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "skills_profile": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "parameters": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "subject": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/SubjectSpec"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "harness": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "model": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "params": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "environment": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/EnvironmentSpec"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "mount": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/MountSpec"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "agent"
+    ],
+    "type": "object"
+  },
+  "HarnessCatalog": {
+    "$defs": {
+      "HarnessInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "params": {
+            "items": {
+              "$ref": "#/$defs/HarnessParamInfo"
+            },
+            "type": "array"
+          },
+          "supported_subject_kinds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "model_suggestions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "accepts_model": {
+            "type": "boolean"
+          },
+          "cost_self_report": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "display_name",
+          "params",
+          "supported_subject_kinds",
+          "model_suggestions",
+          "accepts_model",
+          "cost_self_report"
+        ],
+        "type": "object"
+      },
+      "HarnessParamInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "integer",
+              "enum",
+              "enum_list"
+            ],
+            "type": "string"
+          },
+          "default": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ]
+          },
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "minimum": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maximum": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "default",
+          "choices",
+          "minimum",
+          "maximum",
+          "description"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "schema_version": {
+        "const": "1.0",
+        "type": "string"
+      },
+      "harnesses": {
+        "items": {
+          "$ref": "#/$defs/HarnessInfo"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "schema_version",
+      "harnesses"
+    ],
+    "type": "object"
+  },
+  "JobDTO": {
+    "$defs": {
+      "JobProgress": {
+        "properties": {
+          "completed_cells": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total_cells": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "current_task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "current_config": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "completed_cells",
+          "total_cells"
+        ],
+        "type": "object"
+      }
+    },
+    "properties": {
+      "job_id": {
+        "type": "string"
+      },
+      "workspace_id": {
+        "type": "string"
+      },
+      "owner": {
+        "type": "string"
+      },
+      "status": {
+        "enum": [
+          "queued",
+          "running",
+          "done",
+          "failed",
+          "cancelled"
+        ],
+        "type": "string"
+      },
+      "enqueued_at": {
+        "type": "string"
+      },
+      "started_at": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "finished_at": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "run_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "error": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "progress": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/JobProgress"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "cancel_requested_at": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "cancelled_by": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "position": {
+        "anyOf": [
+          {
+            "minimum": 1,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      }
+    },
+    "required": [
+      "job_id",
+      "workspace_id",
+      "owner",
+      "status",
+      "enqueued_at"
+    ],
+    "type": "object"
+  },
+  "PairwiseVoteRequest": {
+    "additionalProperties": false,
+    "properties": {
+      "pair_id": {
+        "type": "string"
+      },
+      "winner": {
+        "enum": [
+          "left",
+          "right",
+          "same"
+        ],
+        "type": "string"
+      },
+      "comment": {
+        "default": "",
+        "type": "string"
+      },
+      "evaluator": {
+        "type": "string"
+      },
+      "left_failure_tags": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "right_failure_tags": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "pair_id",
+      "winner",
+      "evaluator"
+    ],
+    "type": "object"
+  },
+  "PairwiseVoteResponse": {
+    "additionalProperties": false,
+    "properties": {
+      "schema_version": {
+        "default": "1.0",
+        "type": "string"
+      },
+      "state": {
+        "enum": [
+          "blind",
+          "revealed"
+        ],
+        "type": "string"
+      },
+      "voted_pairs": {
+        "type": "integer"
+      },
+      "total_pairs": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "state",
+      "voted_pairs",
+      "total_pairs"
+    ],
+    "type": "object"
+  },
+  "ProjectDraft": {
+    "$defs": {
+      "AgentDraft": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "command": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "input_mode": {
+            "enum": [
+              "stdin",
+              "file"
+            ],
+            "type": "string"
+          },
+          "output_mode": {
+            "enum": [
+              "stdout",
+              "file",
+              "directory"
+            ],
+            "type": "string"
+          },
+          "timeout_s": {
+            "type": "number"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "required_secrets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "command",
+          "input_mode",
+          "output_mode",
+          "timeout_s",
+          "env",
+          "required_secrets"
+        ],
+        "type": "object"
+      },
+      "ConfigurationDraft": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "agent": {
+            "$ref": "#/$defs/AgentDraft"
+          },
+          "repetitions": {
+            "type": "integer"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "skills_profile": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SubjectDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "harness": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "params": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EnvironmentDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mount": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MountDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "agent",
+          "repetitions",
+          "role",
+          "skills_profile",
+          "parameters",
+          "subject",
+          "harness",
+          "model",
+          "params",
+          "environment",
+          "mount"
+        ],
+        "type": "object"
+      },
+      "ConfigurationError": {
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "id",
+          "error"
+        ],
+        "type": "object"
+      },
+      "DefaultsDraft": {
+        "properties": {
+          "environment": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EnvironmentDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "environment"
+        ],
+        "type": "object"
+      },
+      "EnvironmentDraft": {
+        "additionalProperties": true,
+        "properties": {
+          "isolation_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "logical",
+                  "os_policy",
+                  "container",
+                  "vm"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trust_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "trusted",
+                  "semi_trusted",
+                  "untrusted",
+                  "adversarial"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "network_policy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "full",
+                  "allowlist",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resource_limits": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResourceLimitsDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "isolation_level",
+          "trust_level",
+          "network_policy",
+          "resource_limits"
+        ],
+        "type": "object"
+      },
+      "InstructionsMountDraft": {
+        "additionalProperties": true,
+        "properties": {
+          "target_file": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_file"
+        ],
+        "type": "object"
+      },
+      "MountDraft": {
+        "additionalProperties": true,
+        "properties": {
+          "skill": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SkillMountDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/InstructionsMountDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PromptMountDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "skill",
+          "instructions",
+          "prompt"
+        ],
+        "type": "object"
+      },
+      "PromptMountDraft": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "ResourceLimitsDraft": {
+        "additionalProperties": true,
+        "properties": {
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cpu_cores": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "memory_mb",
+          "cpu_cores"
+        ],
+        "type": "object"
+      },
+      "SkillMountDraft": {
+        "additionalProperties": true,
+        "properties": {
+          "target_dir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_dir"
+        ],
+        "type": "object"
+      },
+      "SubjectDraft": {
+        "additionalProperties": true,
+        "properties": {
+          "kind": {
+            "enum": [
+              "skill",
+              "prompt",
+              "instructions"
+            ],
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "root",
+          "path",
+          "version"
+        ],
+        "type": "object"
+      },
+      "TaskDraft": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "input_payload": {
+            "type": "string"
+          },
+          "expected_output": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rubric": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectations": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "workspace": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "business_impact_tier": {
+            "type": "integer"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "input_payload",
+          "expected_output",
+          "rubric",
+          "expectations",
+          "workspace",
+          "business_impact_tier",
+          "tags"
+        ],
+        "type": "object"
+      },
+      "TaskEntry": {
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TaskDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "task",
+          "error"
+        ],
+        "type": "object"
+      }
+    },
+    "properties": {
+      "schema_version": {
+        "const": "1.0",
+        "type": "string"
+      },
+      "project_name": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "defaults": {
+        "$ref": "#/$defs/DefaultsDraft"
+      },
+      "configurations": {
+        "items": {
+          "$ref": "#/$defs/ConfigurationDraft"
+        },
+        "type": "array"
+      },
+      "configuration_errors": {
+        "items": {
+          "$ref": "#/$defs/ConfigurationError"
+        },
+        "type": "array"
+      },
+      "tasks": {
+        "items": {
+          "$ref": "#/$defs/TaskEntry"
+        },
+        "type": "array"
+      },
+      "warnings": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "schema_version",
+      "project_name",
+      "description",
+      "defaults",
+      "configurations",
+      "configuration_errors",
+      "tasks",
+      "warnings"
+    ],
+    "type": "object"
+  },
+  "QuickCompareLimits": {
+    "properties": {
+      "schema_version": {
+        "const": "1.0",
+        "type": "string"
+      },
+      "max_tools": {
+        "enum": [
+          "edit",
+          "web",
+          "shell"
+        ],
+        "type": "string"
+      },
+      "sandbox_available": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "schema_version",
+      "max_tools",
+      "sandbox_available"
+    ],
+    "type": "object"
+  },
+  "QuickCompareRequest": {
+    "additionalProperties": false,
+    "properties": {
+      "a": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "b": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "prompt": {
+        "type": "string"
+      },
+      "repetitions": {
+        "default": 1,
+        "enum": [
+          1,
+          3
+        ],
+        "type": "integer"
+      },
+      "a_tools": {
+        "default": "edit",
+        "enum": [
+          "edit",
+          "web",
+          "shell"
+        ],
+        "type": "string"
+      },
+      "b_tools": {
+        "default": "edit",
+        "enum": [
+          "edit",
+          "web",
+          "shell"
+        ],
+        "type": "string"
+      },
+      "confirm_tools": {
+        "default": false,
+        "type": "boolean"
+      },
+      "confirm_unsandboxed": {
+        "default": false,
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "a",
+      "b",
+      "prompt"
+    ],
+    "type": "object"
+  },
+  "QuickCompareResponse": {
+    "$defs": {
+      "QuickCompareColumn": {
+        "properties": {
+          "id": {
+            "enum": [
+              "a",
+              "b"
+            ],
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "subject_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "enum": [
+                  "edit",
+                  "web",
+                  "shell"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "subject_id"
+        ],
+        "type": "object"
+      }
+    },
+    "properties": {
+      "workspace_id": {
+        "type": "string"
+      },
+      "workspace_name": {
+        "type": "string"
+      },
+      "job_id": {
+        "type": "string"
+      },
+      "status": {
+        "const": "queued",
+        "type": "string"
+      },
+      "position": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "plan_digest": {
+        "type": "string"
+      },
+      "configurations": {
+        "items": {
+          "$ref": "#/$defs/QuickCompareColumn"
+        },
+        "type": "array"
+      },
+      "isolation_level": {
+        "anyOf": [
+          {
+            "enum": [
+              "logical",
+              "os_policy"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      }
+    },
+    "required": [
+      "workspace_id",
+      "workspace_name",
+      "job_id",
+      "status",
+      "position",
+      "plan_digest",
+      "configurations"
+    ],
+    "type": "object"
+  },
+  "RawConfig": {
+    "properties": {
+      "content": {
+        "type": "string"
+      },
+      "redacted": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "content",
+      "redacted"
+    ],
+    "type": "object"
+  },
+  "RunRecord": {
+    "$defs": {
+      "AggregationResult": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "per_configuration": {
+            "additionalProperties": {
+              "$ref": "#/$defs/ConfigurationStats"
+            },
+            "type": "object"
+          },
+          "total_cost": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CostMetric"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "ArtifactRef": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "artifact_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer"
+          },
+          "media_type": {
+            "default": "text/plain",
+            "type": "string"
+          },
+          "redacted": {
+            "default": true,
+            "type": "boolean"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "artifact_id",
+          "kind",
+          "path",
+          "sha256",
+          "size_bytes"
+        ],
+        "type": "object"
+      },
+      "BudgetSpec": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "budget_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "CellResult": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "cell_id": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "configuration_id": {
+            "type": "string"
+          },
+          "configuration_name": {
+            "type": "string"
+          },
+          "repetition": {
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/$defs/CellStatus"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "pass_fail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "output_summary": {
+            "default": "",
+            "type": "string"
+          },
+          "stdout_summary": {
+            "default": "",
+            "type": "string"
+          },
+          "stderr_summary": {
+            "default": "",
+            "type": "string"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "latency_s": {
+            "default": 0.0,
+            "type": "number"
+          },
+          "failure_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "stdout_truncated": {
+            "default": false,
+            "type": "boolean"
+          },
+          "stderr_truncated": {
+            "default": false,
+            "type": "boolean"
+          },
+          "output_truncated": {
+            "default": false,
+            "type": "boolean"
+          },
+          "artifact_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "evidence_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "evaluation_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "trace_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "cell_snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CellSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "snapshot_gate_result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SnapshotGateResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "subject_mount": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SubjectMount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "conversation_turns": {
+            "default": 0,
+            "type": "integer"
+          },
+          "conversation_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "cell_id",
+          "run_id",
+          "task_id",
+          "configuration_id",
+          "configuration_name",
+          "repetition",
+          "status"
+        ],
+        "type": "object"
+      },
+      "CellSnapshot": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "workspace_path": {
+            "default": "",
+            "type": "string"
+          },
+          "git_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "dirty": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "setup_exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "timestamp": {
+            "default": "",
+            "type": "string"
+          },
+          "cleanup_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "cleanup_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "CellStatus": {
+        "enum": [
+          "pass",
+          "fail",
+          "error",
+          "timeout"
+        ],
+        "type": "string"
+      },
+      "Comparability": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "comparable",
+              "not_comparable",
+              "legacy"
+            ],
+            "type": "string"
+          },
+          "differing_dimensions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tested_dimensions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "ComparisonResult": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "baseline_configuration_id": {
+            "type": "string"
+          },
+          "candidate_configuration_id": {
+            "type": "string"
+          },
+          "decision_threshold": {
+            "type": "number"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/$defs/TaskComparison"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "baseline_configuration_id",
+          "candidate_configuration_id",
+          "decision_threshold"
+        ],
+        "type": "object"
+      },
+      "ConfigurationStats": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "n_cells": {
+            "default": 0,
+            "type": "integer"
+          },
+          "n_successful": {
+            "default": 0,
+            "type": "integer"
+          },
+          "pass_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "pass_at_k": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "pass_hat_k": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "mean_latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "median_latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "total_cost": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CostMetric"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "denominator_policy": {
+            "default": "include_failed",
+            "enum": [
+              "include_failed",
+              "exclude_failed"
+            ],
+            "type": "string"
+          },
+          "caveats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "CostMetric": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "currency": {
+            "default": "USD",
+            "type": "string"
+          },
+          "source": {
+            "default": "unavailable",
+            "type": "string"
+          },
+          "reporter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "covered_cells": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "total_cells": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "DecisionReport": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "decision_report_id": {
+            "default": "",
+            "type": "string"
+          },
+          "verdict": {
+            "$ref": "#/$defs/DecisionStatus",
+            "default": "inconclusive"
+          },
+          "confidence": {
+            "default": "low",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "type": "string"
+          },
+          "evaluation_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "evidence_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "caveats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "aggregation": {
+            "$ref": "#/$defs/AggregationResult"
+          },
+          "comparison": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ComparisonResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "timestamp": {
+            "default": "",
+            "type": "string"
+          },
+          "recommended_action": {
+            "default": "review evidence",
+            "type": "string"
+          },
+          "created_at": {
+            "default": "",
+            "type": "string"
+          },
+          "comparability": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Comparability"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "DecisionStatus": {
+        "enum": [
+          "improved",
+          "regressed",
+          "mixed",
+          "inconclusive",
+          "not_comparable",
+          "needs_human_review"
+        ],
+        "type": "string"
+      },
+      "EffectiveEnvironment": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "isolation_level": {
+            "$ref": "#/$defs/IsolationLevel",
+            "default": "logical"
+          },
+          "trust_level": {
+            "$ref": "#/$defs/TrustLevel",
+            "default": "trusted"
+          },
+          "network_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NetworkPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "resource_limits": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "EvaluationContract": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "comparison_subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "task_set_version": {
+            "default": "",
+            "type": "string"
+          },
+          "success_criteria": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "budget": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/BudgetSpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "decision_threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "inconclusive_policy": {
+            "default": "warn",
+            "enum": [
+              "warn",
+              "block"
+            ],
+            "type": "string"
+          },
+          "min_repetitions": {
+            "default": 1,
+            "type": "integer"
+          },
+          "required_evaluators": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "denominator_policy": {
+            "default": "include_failed",
+            "enum": [
+              "include_failed",
+              "exclude_failed"
+            ],
+            "type": "string"
+          },
+          "tested_dimensions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "EvaluationResult": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "evaluation_id": {
+            "type": "string"
+          },
+          "cell_id": {
+            "type": "string"
+          },
+          "evaluator_type": {
+            "default": "validator",
+            "type": "string"
+          },
+          "evaluator": {
+            "default": "micro-eval",
+            "type": "string"
+          },
+          "pass_fail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "scores": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object"
+          },
+          "evaluator_meta": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "rubric_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "comment": {
+            "default": "",
+            "type": "string"
+          },
+          "evidence_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "failure_tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "default": "",
+            "type": "string"
+          }
+        },
+        "required": [
+          "evaluation_id",
+          "cell_id"
+        ],
+        "type": "object"
+      },
+      "EvidenceItem": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "evidence_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "source_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "cell_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "default": "passed",
+            "type": "string"
+          },
+          "severity": {
+            "default": "info",
+            "type": "string"
+          },
+          "artifact_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "evidence_id",
+          "kind",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "IsolationLevel": {
+        "enum": [
+          "logical",
+          "os_policy",
+          "container",
+          "vm"
+        ],
+        "type": "string"
+      },
+      "NetworkPolicy": {
+        "enum": [
+          "full",
+          "allowlist",
+          "none"
+        ],
+        "type": "string"
+      },
+      "ReplayCanonical": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "tool_version": {
+            "default": "",
+            "type": "string"
+          },
+          "config_hash": {
+            "default": "",
+            "type": "string"
+          },
+          "task_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "task_revisions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "configuration_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "configuration_digests": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "workspace_type": {
+            "default": "blank",
+            "type": "string"
+          },
+          "git_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "workspace_map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "workspace_fingerprint": {
+            "default": "",
+            "type": "string"
+          },
+          "setup_commands_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "guardrails_digest": {
+            "default": "",
+            "type": "string"
+          },
+          "max_concurrency": {
+            "default": 1,
+            "type": "integer"
+          },
+          "digest": {
+            "default": "",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "RunStatus": {
+        "enum": [
+          "planned",
+          "running",
+          "completed",
+          "failed",
+          "partial",
+          "cancelled"
+        ],
+        "type": "string"
+      },
+      "SameStartSnapshot": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "workspace_type": {
+            "default": "blank",
+            "type": "string"
+          },
+          "git_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "dirty": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "config_hash": {
+            "default": "",
+            "type": "string"
+          },
+          "configuration_digests": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "task_revisions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "python_version": {
+            "default": "",
+            "type": "string"
+          },
+          "setup_commands_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "guardrails_digest": {
+            "default": "",
+            "type": "string"
+          },
+          "sandbox_resource_limits": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "workspace_map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "sandbox_policy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "network_policy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "environments": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "$ref": "#/$defs/EffectiveEnvironment"
+              },
+              "type": "object"
+            },
+            "type": "object"
+          },
+          "toolchain_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "fixture_digests": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "subjects": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SubjectEvidence"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object"
+          },
+          "dimension_digests": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "object"
+          },
+          "timestamp": {
+            "default": "",
+            "type": "string"
+          },
+          "caveats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "ServerContext": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "template_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "server_name": {
+            "type": "string"
+          },
+          "tool_permissions": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ToolPermissionsProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "workspace_id",
+          "owner",
+          "job_id",
+          "server_name"
+        ],
+        "type": "object"
+      },
+      "SnapshotGateResult": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "status": {
+            "default": "warn",
+            "enum": [
+              "pass",
+              "warn",
+              "fail"
+            ],
+            "type": "string"
+          },
+          "mismatch_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "gate_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "caveats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "StopReason": {
+        "enum": [
+          "budget_exceeded"
+        ],
+        "type": "string"
+      },
+      "SubjectEvidence": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "root_alias": {
+            "type": "string"
+          },
+          "relative_path": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "digest": {
+            "type": "string"
+          },
+          "file_count": {
+            "type": "integer"
+          },
+          "total_bytes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "root_alias",
+          "relative_path",
+          "name",
+          "digest",
+          "file_count",
+          "total_bytes"
+        ],
+        "type": "object"
+      },
+      "SubjectMount": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "root_alias": {
+            "type": "string"
+          },
+          "relative_path": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "digest": {
+            "type": "string"
+          },
+          "file_count": {
+            "type": "integer"
+          },
+          "total_bytes": {
+            "type": "integer"
+          },
+          "mount_path": {
+            "type": "string"
+          },
+          "replaced": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "replaced_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "kind",
+          "root_alias",
+          "relative_path",
+          "name",
+          "digest",
+          "file_count",
+          "total_bytes",
+          "mount_path"
+        ],
+        "type": "object"
+      },
+      "TaskComparison": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "baseline_sample_count": {
+            "type": "integer"
+          },
+          "candidate_sample_count": {
+            "type": "integer"
+          },
+          "baseline_pass_rate": {
+            "type": "number"
+          },
+          "candidate_pass_rate": {
+            "type": "number"
+          },
+          "delta": {
+            "type": "number"
+          },
+          "direction": {
+            "enum": [
+              "improved",
+              "regressed",
+              "unchanged"
+            ],
+            "type": "string"
+          },
+          "cell_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "evaluation_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "evidence_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "artifact_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "trace_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "caveats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "task_id",
+          "baseline_sample_count",
+          "candidate_sample_count",
+          "baseline_pass_rate",
+          "candidate_pass_rate",
+          "delta",
+          "direction"
+        ],
+        "type": "object"
+      },
+      "ToolPermissionsProvenance": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "confirmed_tools": {
+            "type": "boolean"
+          },
+          "confirmed_unsandboxed": {
+            "default": false,
+            "type": "boolean"
+          },
+          "max_tools_at_submit": {
+            "default": "edit",
+            "enum": [
+              "edit",
+              "web",
+              "shell"
+            ],
+            "type": "string"
+          },
+          "sandbox_available_at_submit": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "confirmed_tools"
+        ],
+        "type": "object"
+      },
+      "TraceRef": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "trace_id": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "external_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CostMetric"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "cost_sources": {
+            "items": {
+              "$ref": "#/$defs/CostMetric"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "trace_id",
+          "provider"
+        ],
+        "type": "object"
+      },
+      "TrustLevel": {
+        "enum": [
+          "trusted",
+          "semi_trusted",
+          "untrusted",
+          "adversarial"
+        ],
+        "type": "string"
+      }
+    },
+    "properties": {
+      "schema_version": {
+        "default": "1.0",
+        "type": "string"
+      },
+      "id": {
+        "type": "string"
+      },
+      "project_name": {
+        "type": "string"
+      },
+      "status": {
+        "$ref": "#/$defs/RunStatus",
+        "default": "planned"
+      },
+      "created_at": {
+        "type": "string"
+      },
+      "completed_at": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "failure_reason": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "stop_reason": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/StopReason"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "output_dir": {
+        "type": "string"
+      },
+      "config_hash": {
+        "default": "",
+        "type": "string"
+      },
+      "tasks": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "configurations": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "cells": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "results": {
+        "items": {
+          "$ref": "#/$defs/CellResult"
+        },
+        "type": "array"
+      },
+      "execution_order": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "execution_seed": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "migration_warnings": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "same_start_snapshot": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/SameStartSnapshot"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "replay_canonical": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ReplayCanonical"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "artifacts": {
+        "items": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "type": "array"
+      },
+      "evidence": {
+        "items": {
+          "$ref": "#/$defs/EvidenceItem"
+        },
+        "type": "array"
+      },
+      "traces": {
+        "items": {
+          "$ref": "#/$defs/TraceRef"
+        },
+        "type": "array"
+      },
+      "evaluations": {
+        "items": {
+          "$ref": "#/$defs/EvaluationResult"
+        },
+        "type": "array"
+      },
+      "decision": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DecisionReport"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "configuration_roles": {
+        "additionalProperties": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": "object"
+      },
+      "evaluation_contract": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/EvaluationContract"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "denominator_policy": {
+        "default": "include_failed",
+        "enum": [
+          "include_failed",
+          "exclude_failed"
+        ],
+        "type": "string"
+      },
+      "owner": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "server_context": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ServerContext"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      }
+    },
+    "required": [
+      "id",
+      "project_name",
+      "created_at",
+      "output_dir"
+    ],
+    "type": "object"
+  },
+  "SetRawResult": {
+    "properties": {
+      "saved": {
+        "const": true,
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "saved"
+    ],
+    "type": "object"
+  },
+  "SubjectListing": {
+    "$defs": {
+      "SubjectEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "alias": {
+            "type": "string"
+          },
+          "relative_path": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "digest": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "alias",
+          "relative_path",
+          "name",
+          "version",
+          "digest"
+        ],
+        "type": "object"
+      },
+      "SubjectRootStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "subject_count": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "alias",
+          "available",
+          "subject_count",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "SubjectSkip": {
+        "additionalProperties": false,
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "relative_path": {
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "symlink",
+              "reserved_name",
+              "too_large",
+              "too_many_entries",
+              "invalid_skill_md",
+              "unreadable",
+              "redacted"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "alias",
+          "relative_path",
+          "reason"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "schema_version": {
+        "default": "1.0",
+        "type": "string"
+      },
+      "roots": {
+        "items": {
+          "$ref": "#/$defs/SubjectRootStatus"
+        },
+        "type": "array"
+      },
+      "subjects": {
+        "items": {
+          "$ref": "#/$defs/SubjectEntry"
+        },
+        "type": "array"
+      },
+      "skipped": {
+        "items": {
+          "$ref": "#/$defs/SubjectSkip"
+        },
+        "type": "array"
+      },
+      "skipped_truncated": {
+        "type": "boolean"
+      },
+      "truncated": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "roots",
+      "subjects",
+      "skipped",
+      "skipped_truncated",
+      "truncated"
+    ],
+    "type": "object"
+  },
+  "TaskSpec": {
+    "$defs": {
+      "ExpectationSpec": {
+        "additionalProperties": true,
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "stream": {
+            "default": "output",
+            "type": "string"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "argv": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "timeout_s": {
+            "default": 30.0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "FixtureSource": {
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "IsolationLevel": {
+        "enum": [
+          "logical",
+          "os_policy",
+          "container",
+          "vm"
+        ],
+        "type": "string"
+      },
+      "NetworkPolicy": {
+        "enum": [
+          "full",
+          "allowlist",
+          "none"
+        ],
+        "type": "string"
+      },
+      "RubricSpec": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "type": "string"
+          },
+          "dimensions": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "ToolchainSpec": {
+        "properties": {
+          "runtime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "lockfile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "TrustLevel": {
+        "enum": [
+          "trusted",
+          "semi_trusted",
+          "untrusted",
+          "adversarial"
+        ],
+        "type": "string"
+      },
+      "WorkspaceSpec": {
+        "properties": {
+          "schema_version": {
+            "default": "1.0",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/WorkspaceType",
+            "default": "blank"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "setup": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "isolation_level": {
+            "$ref": "#/$defs/IsolationLevel",
+            "default": "logical"
+          },
+          "trust_level": {
+            "$ref": "#/$defs/TrustLevel",
+            "default": "trusted"
+          },
+          "network_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NetworkPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "fixtures": {
+            "items": {
+              "$ref": "#/$defs/FixtureSource"
+            },
+            "type": "array"
+          },
+          "toolchain": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ToolchainSpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "WorkspaceType": {
+        "enum": [
+          "blank",
+          "git_repo",
+          "files"
+        ],
+        "type": "string"
+      }
+    },
+    "properties": {
+      "schema_version": {
+        "default": "1.0",
+        "type": "string"
+      },
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "description": {
+        "default": "",
+        "type": "string"
+      },
+      "input_payload": {
+        "type": "string"
+      },
+      "expected_output": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "rubric": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/RubricSpec"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "expectations": {
+        "items": {
+          "$ref": "#/$defs/ExpectationSpec"
+        },
+        "type": "array"
+      },
+      "workspace": {
+        "$ref": "#/$defs/WorkspaceSpec"
+      },
+      "business_impact_tier": {
+        "default": 3,
+        "type": "integer"
+      },
+      "tags": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "revision_id": {
+        "default": "",
+        "type": "string"
+      },
+      "scenario": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "expected_outcome": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "user_description": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "input_payload"
+    ],
+    "type": "object"
+  },
+  "WorkspaceMeta": {
+    "properties": {
+      "schema_version": {
+        "default": "1.0",
+        "type": "string"
+      },
+      "workspace_id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "owner": {
+        "type": "string"
+      },
+      "template_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "template_version": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "created_at": {
+        "type": "string"
+      },
+      "last_run_at": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "run_count": {
+        "default": 0,
+        "type": "integer"
+      },
+      "description": {
+        "default": "",
+        "type": "string"
+      },
+      "git_pin": {
+        "anyOf": [
+          {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "status": {
+        "default": "active",
+        "type": "string"
+      }
+    },
+    "required": [
+      "workspace_id",
+      "name",
+      "owner",
+      "created_at"
+    ],
+    "type": "object"
+  }
+}

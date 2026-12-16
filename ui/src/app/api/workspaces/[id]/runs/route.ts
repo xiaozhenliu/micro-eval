@@ -32,11 +32,18 @@ export async function GET(_request: Request, context: RouteContext) {
       const raw = JSON.parse(fs.readFileSync(runJsonPath, "utf-8"));
       const run = RunSchema.parse(raw);
 
-      // Merge decision.json if present
-      const decisionPath = resolveInsideRunDir(runDir, "decision.json");
-      if (decisionPath && fs.existsSync(decisionPath)) {
-        const decision = JSON.parse(fs.readFileSync(decisionPath, "utf-8"));
-        runs.push({ ...run, decision });
+      // run.json embeds the committed decision; the sibling decision.json is
+      // a rebuildable projection and only serves old runs that predate the
+      // embedded field — a stale sibling must never overwrite a fresh vote
+      // (plan 3.12.5).
+      if (run.decision === null) {
+        const decisionPath = resolveInsideRunDir(runDir, "decision.json");
+        if (decisionPath && fs.existsSync(decisionPath)) {
+          const decision = JSON.parse(fs.readFileSync(decisionPath, "utf-8"));
+          runs.push({ ...run, decision });
+        } else {
+          runs.push(run);
+        }
       } else {
         runs.push(run);
       }

@@ -1,6 +1,6 @@
 # CLI 命令
 
-`micro-eval` 全部命令参考。当前版本：**0.5.1**。
+`micro-eval` 全部命令参考。当前版本：**0.6.0**。
 
 ## 配置文件查找顺序
 
@@ -84,6 +84,7 @@ micro-eval validate [OPTIONS]
 |------|------|--------|------|
 | `--config PATH` | path | _（查找顺序）_ | 根配置文件路径。 |
 | `--format` | `text` \| `json` | `text` | 输出格式。在 CI 中使用 `json` 可获得机器可读的诊断信息。 |
+| `--subject-root ALIAS=PATH` | string（可重复） | _（无）_ | 登记一个额外的 subject root。传入任何一个即替换三个用户级默认 root；`project` 是保留别名，不能重复声明。 |
 
 **检查内容**
 
@@ -93,6 +94,7 @@ micro-eval validate [OPTIONS]
 - `git_repo` 的 `ref` 严格解析为恰好一个 commit（分支、tag——annotated tag peel 到其 commit——、SHA 以及 `HEAD~1` 等表达式；形如选项的值、tree/blob 对象、缺失或歧义的 ref 会被拒绝）。无效 `ref` 使计划阶段以非零退出失败并附固定提示；不会回退到 `HEAD` 或其它版本。相同规则适用于 `run --dry-run`、`build-plan` 和 `workspace enqueue`。
 - 所有 `expectations` 引用的类型受支持：`exit_code`、`contains`、`file_exists` 或 `command`。
 - 隔离级别在当前平台可用（若 Seatbelt/Bubblewrap 不存在则发出警告并回退到 `logical`）。
+- 声明的 `subject` 落在生效的 subject roots 之一内（见 [Subject roots](#subject-roots)）；JSON 诊断只以别名和可用性报告生效 roots，不输出路径。
 
 **示例**
 
@@ -151,6 +153,7 @@ micro-eval run [OPTIONS]
 | `--max-concurrency N` | int | `4` | 同时运行的 agent 子进程最大数量。 |
 | `--dry-run` | 标志 | `false` | 打印已解析的 RunPlan 后退出，不调用任何 agent。 |
 | `--format` | `text` \| `json` | `text` | 进度和摘要的输出格式。 |
+| `--subject-root ALIAS=PATH` | string（可重复） | _（无）_ | 登记一个额外的 subject root；见 [Subject roots](#subject-roots)。 |
 
 **执行模型**
 
@@ -229,6 +232,30 @@ micro-eval run
 
 ---
 
+## Subject roots
+
+配置里的 `subject` 声明由 **root 别名**加相对路径组成。root 一律显式登记——`eval.yaml` 中不允许出现自由格式的绝对路径。
+
+**默认 roots**
+
+| 别名 | 目录 | 说明 |
+|------|------|------|
+| `project` | 项目根目录（Team Server 下为每个 workspace 自己的目录） | 保留别名；始终存在，不能重复声明。 |
+| `claude-user` | `~/.claude/skills` | 仅在目录实际存在时登记。 |
+| `agents-user` | `~/.agents/skills` | 仅在目录实际存在时登记。 |
+| `codex-user` | `~/.codex/skills` | 仅在目录实际存在时登记。 |
+
+**用 `--subject-root ALIAS=PATH` 显式登记**（可重复；`run`、`validate`、`build-plan`、`serve` 都接受）：
+
+- 传入任何一个 `--subject-root` 即**替换**三个用户级默认 root；生效的只有 `project` 加传入项。
+- 别名需匹配 `^[a-z][a-z0-9-]{0,31}$`；`project` 为保留别名。相对路径以当前工作目录为基准，`~` 会被展开。
+- root 本身可以是软链（登记时解析一次并固定）；root **之下**任何层级的软链一律拒绝——这类条目在 `micro-eval subjects list` 中以 `skipped`（原因 `symlink`）出现，而不是可选项。
+- 显式传入但尚不存在的目录会被保留，建成之前仅显示为不可用；与服务器 data root 重叠的 root 会被 `serve` 拒绝。
+
+Team Server 使用相同规则，其 roots 是服务器端目录，由 `serve` 持久化到 `server.json`（见 [Team Server 指南](/zh/guide/team-server)）。
+
+---
+
 ## micro-eval list
 
 列出 `.micro-eval/runs/*/run.json` 下发现的运行记录。可用于查找传递给 `micro-eval report` 的 `RUN_ID`。
@@ -294,6 +321,10 @@ micro-eval report [OPTIONS]
 | `--run RUN_ID` | string | _（最新运行）_ | 来自 `micro-eval list` 的运行标识符。默认为最近一次运行。 |
 | `--format` | `text` \| `json` \| `html` | `text` | 输出格式。`html` 会写入一个独立的报告文件。 |
 | `--output PATH` | path | `report.html` | 使用 `--format html` 时的目标文件路径。 |
+
+**报告中的成本**
+
+统计表按列显示成本及来源。只有部分 cell 有成本时，金额显示为 `at least $X (x/y cells, source)`（至少 $X），表后有一行整次运行合计。Claude Code 上报的成本（`agent_reported`）后会附一句说明：订阅制下它可能是名义值，不是账单。LLM judge 的成本不计入。
 
 **Decision 状态**
 
@@ -366,7 +397,7 @@ Caveats:
 **语法**
 
 ```
-micro-eval apply-evaluation --run-id RUN_ID --cell-id CELL_ID
+micro-eval apply-evaluation --run-id RUN_ID --cell-id CELL_ID [--tag TAG ...]
 ```
 
 **选项**
@@ -375,6 +406,7 @@ micro-eval apply-evaluation --run-id RUN_ID --cell-id CELL_ID
 |------|------|--------|------|
 | `--run-id` | string | _（必填）_ | 来自 `micro-eval list` 的运行标识符。 |
 | `--cell-id` | string | _（必填）_ | 运行的 ResultMatrix 中的 cell 标识符。 |
+| `--tag` | string，可重复 | _（无）_ | 本次评审的失败标签（`^[a-z0-9][a-z0-9_-]{0,39}$`，最多 10 个不同标签，重复项会去掉）。标签不合格或超过上限时以退出码 1 结束且不写入；错误信息只指出第几个标签，不回显标签原文。标签不改变 verdict。 |
 
 **Stdin payload**
 
@@ -385,6 +417,7 @@ micro-eval apply-evaluation --run-id RUN_ID --cell-id CELL_ID
 | `scores` | object | 可选的分维度得分。 |
 | `comment` | string | 审核者评论。 |
 | `evaluator` | string | 审核者身份，默认为 `"human"`。 |
+| `failure_tags` | string[] | 可选的失败标签；先于 `--tag` 的值合并。 |
 
 **示例**
 
@@ -498,12 +531,16 @@ micro-eval serve [OPTIONS]
 | `--port N` | int | `3000` | Next.js 服务器的端口。 |
 | `--host HOST` | string | `0.0.0.0` | Next.js 服务器的绑定地址。 |
 | `--data-root PATH` | path | `~/.micro-eval-server` | 服务器侧数据的根目录（workspace、队列、模板）。 |
+| `--subject-root ALIAS=PATH` | string（可重复） | _（默认 roots）_ | 登记服务器端 subject root；见 [Subject roots](#subject-roots)。 |
+| `--quick-compare-max-tools {edit,web,shell}` | choice | `edit` | 快速比较可请求的最高工具档位；每次启动写入 `server.json`（不带该参数即恢复 `edit`）。见 [Team Server](/zh/guide/team-server#quick-compare-tool-ceiling)。 |
 
 **描述**
 
 `micro-eval serve` 同时启动两个进程并保持它们运行。停止时（Ctrl-C）会同时关闭两个进程。如需独立管理 worker，可用 `micro-eval serve` 启动前端，用 `micro-eval worker` 启动 worker。
 
 首次启动时，生成的 `server.json` 默认允许本机 hostname、FQDN 和 `--host` 绑定地址在服务端口上的 Host 值；loopback 值也始终允许。启动日志会打印实际生效的 Host 白名单。如需接受其他名称，请将其 `name:port` 值加入 `server.json` 的 `allowed_hosts` 后重启。已有的显式列表会保持原样。
+
+生效的 subject roots 在每次启动时重新计算并写入 `server.json` 的 `subject_roots` 键（与 `--host`/`--port` 一致：不带 `--subject-root` 重启即恢复默认用户级 roots）。worker、运行入队与 Team Server 预览统一读取这份登记。启动日志会打印生效 roots 的摘要；以默认 roots 绑定非回环地址时，还会额外警告操作者的个人 skill 会被全体成员看到。与 data root 重叠的 root 会被拒绝。
 
 **示例**
 
@@ -693,6 +730,35 @@ enqueue 命令没有 `config_overrides` 选项。请先修改 workspace 配置�
 
 ---
 
+### micro-eval workspace quick-compare
+
+从 stdin 读取一个 JSON 请求，创建快速比较 workspace 并入队——这是 Team Server 首页快速比较表单背后的命令（见[快速比较](/zh/guide/quick-compare)）。请求体为 `{"a": <subject id|null>, "b": <subject id|null>, "prompt": string, "repetitions"?: 1|3}`：两个键都必须出现（"不挂载"用 `null`）、至少一侧要挂 subject、subject id 必须能按服务器注册的 roots 解析（`project:` 前缀会被拒绝），`repetitions` 只接受整数 `1` 或 `3`。prompt 永不进入 argv，生成的列使用固定的组件字段（`harness: claude-code`，档位写入 `params.allowed_tools`，不写 argv）；两者都不能通过该命令修改。
+
+**命令格式**
+
+```
+# --data-root 必须与你启动 `micro-eval serve` 时使用的数据根目录一致：
+# subject roots 从该目录的 server.json 读取。省略时回退到
+# ~/.micro-eval-server——那是另一台服务器的 workspace；而且按快速比较
+# 指南的警告，$HOME 下的数据根目录不满足指令文件隔离。
+echo '{"a": null, "b": "agents-user:my-skill", "prompt": "hi"}' \
+  | micro-eval workspace quick-compare --owner alice \
+      --data-root /data/eval-server
+```
+
+**选项**
+
+| 选项 | 类型 | 默认值 | 描述 |
+|--------|------|---------|-------------|
+| `--owner TEXT` | string | —（必填） | 以哪位成员的身份创建 workspace。 |
+| `--data-root PATH` | path | `~/.micro-eval-server` | 服务器数据根目录，其 `server.json` 保存 subject roots。 |
+
+**输出**
+
+成功时向 stdout 输出创建的 job JSON（`workspace_id`、`workspace_name`、`job_id`、`status`、`position`、`plan_digest`，以及按列的 `configurations` id/role/subject 映射）。拒绝时向 stderr 输出一个 JSON 对象（`{"error", "kind"}`）并以非零码退出；kind 包括 `validation`、`queue_full`（附已创建的 `workspace_id`，供稍后手动入队）、`plan_build_failed`、`workspace_unavailable` 和 `internal`。除 `queue_full` 外，其余失败都会回滚刚创建的 workspace。
+
+---
+
 ### micro-eval template create
 
 从本地目录创建模板。模板创建后为只读；如需替换内容，请使用 `template update`。
@@ -809,12 +875,114 @@ micro-eval build-plan [OPTIONS]
 |------|------|--------|------|
 | `--workspace ID` | string | _（必填）_ | 用于解析计划的 workspace ID。 |
 | `--overrides JSON` | string | `null` | 在 workspace 的 `eval.yaml` 之上应用的字段覆盖 JSON 字符串。 |
+| `--subject-root ALIAS=PATH` | string（可重复） | _（无）_ | 登记一个额外的 subject root；见 [Subject roots](#subject-roots)。 |
 
 **示例**
 
 ```bash
 micro-eval build-plan --workspace ws-abc123 | jq '.cells | length'
 ```
+
+---
+
+### micro-eval subjects list
+
+以一个 JSON 对象列出生效 roots 下可选的 subject。只读：不写文件、不启动子进程。用它确认配置 `subject` 可引用的确切 `root` 别名与相对路径。
+
+**语法**
+
+```
+micro-eval subjects list (--project DIR [--subject-root ALIAS=PATH ...] | --data-root DIR)
+```
+
+**选项**
+
+| 选项 | 类型 | 默认值 | 描述 |
+|------|------|--------|------|
+| `--project PATH` | path | _（无）_ | 本地项目根目录；roots 包含 `project` 加默认用户级目录（或 `--subject-root` 传入项）。 |
+| `--data-root PATH` | path | _（无）_ | Team Server 数据根目录：只列出 `serve` 持久化的 roots（不含 `project`）。 |
+| `--subject-root ALIAS=PATH` | string（可重复） | _（无）_ | 仅与 `--project` 搭配；替换默认用户级 roots。 |
+
+**输出形状**
+
+```json
+{
+  "schema_version": "1.0",
+  "roots": [{"alias": "claude-user", "available": true, "subject_count": 1, "truncated": false}],
+  "subjects": [
+    {"id": "claude-user:review-helper", "alias": "claude-user", "relative_path": "review-helper",
+     "name": "review-helper", "version": "1.2", "digest": "<64 位 hex>"}
+  ],
+  "skipped": [{"alias": "claude-user", "relative_path": "dbs-foo", "reason": "symlink"}],
+  "skipped_truncated": false,
+  "truncated": false
+}
+```
+
+`subjects` 中每个条目只有六个字段（`id` 为 `<alias>:<relative_path>`）；同一个 skill 经两个 root 引用时按别名各出现一次，`digest` 相同。可见但不可选的条目——软链 skill（包括指向另一个 root 的软链）、`.git` 等保留名、超大或不可读的候选——以自身位置和原因记入 `skipped`，永不输出链接目标。命中已声明 secret 的名称会被脱敏（原因 `redacted`）且不可选；响应无法表示的目录名（控制字符、反斜杠、非 UTF-8 字节）替换为固定占位符 `<invalid-name>`。root 的可用性按登记逐个报告：不存在的 root 显示 `available: false` 和空列表。失败时向 stderr 输出一个 JSON 对象（`{"error", "kind"}`），退出码为 1。
+
+---
+
+### micro-eval harness list
+
+以一个 JSON 对象输出 harness 目录（`claude-code`、`codex-cli`、`echo`、`custom`）。只读：不写文件，不启动子进程。
+
+```
+micro-eval harness list --format json
+```
+
+输出：`{"schema_version": "1.0", "harnesses": [...]}`。每个 harness 含 `id`、`display_name`、`params`（每项有 `name`、`type`、`default`、`choices`、`minimum`、`maximum`、`description`）、`supported_subject_kinds`、`model_suggestions`、`accepts_model`、`cost_self_report`。`micro-eval validate` 还会逐列打印由 harness 派生的 argv（文本模式为 `Argv: <id>` 行；`--format json` 输出 `columns`，含 `harness`、`model`、有效 `params` 与 `argv`，`custom` 与 argv 式的列 `argv` 为 `null`）。
+
+---
+
+### micro-eval config preview
+
+预览一份配置草稿，不保存。从 stdin 读一个 JSON 对象（JSON 形式的 `eval.yaml` 文档，含 `configurations[]` 或 `matrix`；`matrix` 草稿会被展开，错误路径形如 `matrix.<key>[<index>]`），不写任何文件，输出一个 JSON 对象。它与 `micro-eval validate` 走同一套 loader 与 planner，所以同一份文档的 argv、错误和 warnings 与 validate 的结果一致。任务文件与 subject roots 以 `--project` 为基准解析。
+
+```
+micro-eval config preview --project DIR < draft.json
+```
+
+| 选项 | 说明 |
+|---|---|
+| `--project DIR` | 项目根目录；任务文件与 `project` subject root 以它为基准（必填） |
+| `--data-root DIR` | Team Server 模式：严格的工作区路径与 server 注册的 subject roots |
+| `--subject-root ALIAS=PATH` | subject root，可重复；替换默认的用户级 roots（不能与 `--data-root` 同用） |
+
+输出：
+
+```json
+{
+  "schema_version": "1.0",
+  "valid": false,
+  "errors": [{"path": "configurations[1].params", "message": "configuration 'b': params entry 1 is not a parameter of harness: claude-code (allowed: max_turns, permission_mode, allowed_tools)"}],
+  "warnings": [],
+  "baseline_id": "a",
+  "columns": [
+    {"id": "a", "harness": "claude-code", "model": "m1", "params": {"max_turns": 5, "permission_mode": "acceptEdits", "allowed_tools": []},
+     "argv": ["claude", "-p", "--setting-sources", "project", "--output-format", "json", "--model=m1", "--permission-mode", "acceptEdits", "--max-turns", "5"],
+     "differing_dimensions": null}
+  ]
+}
+```
+
+`argv` 是脱敏后的派生 argv（`custom` 与 argv 式的列为 `null`）。`differing_dimensions` 对除 baseline 外的每一列，列出与 baseline 列不同的维度（`harness` 或折叠后的 `agent`、`model`、`params`、`subject`、`environment`）；baseline 列自身、以及草稿有错误时为 `null`。baseline 取唯一的 `role: baseline` 列，没有就取第一列。即使别的列有错，已解析成功的列仍会列出。`errors[].path` 是字段路径，如 `configurations[1].params`；空串表示文档级错误。输出中不会出现任何已声明的 secret 值（宿主 `MICRO_EVAL_SECRET_*` 或内联的 `agent.env`）。
+
+退出码：`0` 草稿有效；`3` 草稿有错误（上面的结果在 stdout）；`1` 预览本身失败（stdin 不是 JSON 对象、超过 1 MiB、项目目录无效、内部错误；stderr 输出一个 `{"error", "kind"}` JSON 对象）。`2` 是常规的用法错误。
+
+---
+
+### micro-eval pairwise
+
+两列 run 的盲评后端——并排比较页背后的命令组。两个子命令都从 stdin 读取单个 JSON 对象、向 stdout 输出一个 JSON 对象；失败时向 stderr 输出 `{"error", "kind", "reason"}` 并以退出码 1 结束。消息永不含绝对路径或列身份。请在持有该 run 的项目目录中执行。
+
+**micro-eval pairwise view --run-id RUN_ID**
+
+stdin：`{"evaluator": "<成员名>"}`。stdout：盲评视图——成对的 `left`/`right` 两侧（不透明槽位、位置随机、各为 `{status, cost, text, truncated}`），加上 `total_pairs`、`voted_pairs`、`skipped_pairs`；只要还有 pair 未投，视图不含任何列身份。全部投完后视图切换为已揭示，并包含槽位到 configuration 的映射。
+
+**micro-eval pairwise vote --run-id RUN_ID**
+
+stdin：`{"pair_id": string, "winner": "left"|"right"|"same", "comment": string, "evaluator": "<成员名>", "left_failure_tags": string[], "right_failure_tags": string[]}`（两个标签列表都可省略；每个列表写入该侧所示 cell 的那条人工评分）。标签不合格时以原因 `invalid_failure_tags` 失败且不写入。落两条人工评分记录（胜者 pass、败者 fail；`same` 两条都 pass），带 `evaluator_meta.pairwise_vote`。stdout：不含身份字段的投票响应。同一成员对同一对重复投票以 kind `conflict` 失败。
 
 ---
 
@@ -892,7 +1060,7 @@ micro-eval queue cancel JOB_ID [OPTIONS]
 
 ```bash
 micro-eval --version
-# micro-eval 0.5.1
+# micro-eval 0.6.0
 ```
 
 ---

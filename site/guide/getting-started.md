@@ -49,7 +49,7 @@ Verify the CLI is available:
 
 ```bash
 uv run micro-eval --version
-# micro-eval 0.5.1
+# micro-eval 0.6.0
 ```
 
 ::: tip Shell alias
@@ -250,14 +250,27 @@ For teams that want to share evaluation results and collaborate on runs, micro-e
 ### Quick Start
 
 ```bash
-# Start the team server (Next.js + worker)
-micro-eval serve --port 3000
+# Start the team server (Next.js + worker). --data-root sets where
+# projects and results are stored (default: ~/.micro-eval-server).
+# --host 0.0.0.0 binds the shared interfaces so team members can reach
+# the server; use --host 127.0.0.1 instead for a personal, loopback-only
+# server (then only the local machine can open it).
+micro-eval serve --data-root /data/eval-server --host 0.0.0.0 --port 3000
 ```
 
-Team members access the server via browser at `http://<server-ip>:3000`.
+Team members open the server in a browser via a name from the startup
+**Host allowlist** line (for example `http://<hostname>:3000` — the machine's
+hostname and FQDN are allowed automatically). A raw IP address is **not**
+allowed by default: the anti-DNS-rebinding proxy rejects Host headers that
+are not on the allowlist with a 400. To let members use
+`http://192.168.1.20:3000` style addresses, add `"192.168.1.20:3000"` to
+`allowed_hosts` in the data root's `server.json` and restart the server.
+The server has no authentication — bind only interfaces on a trusted
+intranet, never expose `0.0.0.0` to the public internet.
 
 ### What Server Mode Adds
 
+- **Quick compare** — the server home page compares two skills (or one skill against none) on a single prompt with blind side-by-side voting; see [Quick Compare](/guide/quick-compare)
 - **Workspaces** — each member creates isolated workspaces with their own `eval.yaml` and run history
 - **Templates** — shared read-only template library; members create workspaces from templates
 - **Run queue** — members enqueue runs from the browser; a worker process executes them serially

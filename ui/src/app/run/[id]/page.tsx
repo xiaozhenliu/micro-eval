@@ -1,10 +1,12 @@
 import { notFound } from "next/navigation";
-import { getRun } from "@/lib/api";
+import { getRun, getRunsDir } from "@/lib/api";
+import { BudgetStopNotice } from "@/components/BudgetStopNotice";
 import { CaveatBanner } from "@/components/CaveatBanner";
 import { CellDetail } from "@/components/CellDetail";
 import { ComparisonTable } from "@/components/ComparisonTable";
 import { DecisionSummary } from "@/components/DecisionSummary";
 import { AnnotationPanel } from "@/components/AnnotationPanel";
+import { collectProjectTags } from "@/lib/known-tags";
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -28,12 +30,13 @@ export default async function RunPage({ params }: PageProps) {
         {new Date(run.created_at).toLocaleString()} · {run.status} · {run.project_name}
       </p>
 
+      <BudgetStopNotice run={run} />
       <DecisionSummary run={run} />
       <CaveatBanner run={run} />
 
-      <ComparisonTable tasks={run.tasks} configurations={run.configurations} results={run.results} decision={run.decision} />
+      <ComparisonTable tasks={run.tasks} configurations={run.configurations} results={run.results} decision={run.decision} evaluations={run.evaluations} stoppedByBudget={run.stop_reason === "budget_exceeded"} />
       <CellDetail run={run} />
-      <AnnotationPanel runId={run.id} cells={run.results} />
+      <AnnotationPanel runId={run.id} cells={run.results} knownTags={collectProjectTags(getRunsDir())} />
     </div>
   );
 }

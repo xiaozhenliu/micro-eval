@@ -4,7 +4,7 @@ language: zh-CN
 agent_read: false
 authoritative: docs/engineering/testing-guidelines.md
 date: 2026-06-02
-updated_at: 2026-09-27T16:00+08:00
+updated_at: 2026-09-29T12:58+08:00
 status: draft
 type: engineering-guidelines
 tags:
@@ -18,7 +18,7 @@ tags:
 > **翻译参考，非权威版本。** 本文件是 [testing-guidelines.md](testing-guidelines.md) 的中文翻译，仅供人类阅读。
 > 规范以英文原版为准；两者不一致时一律以英文版为准。Agent 与自动化流程必须阅读英文原版，不要读取本文件。
 
-测试架构的权威来源是 `docs/superpowers/specs/2026-06-02-test-architecture.md`。本文档只补工程执行原则。
+测试架构的权威来源是 `docs/superpowers/specs/testing.md`。本文档只补工程执行原则。
 
 ## Test Types
 

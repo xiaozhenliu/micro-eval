@@ -144,3 +144,37 @@ def test_threshold_validation_rejects_out_of_range_values() -> None:
         EvaluationContract(decision_threshold=0)
     with pytest.raises(ValueError, match="decision_threshold"):
         EvaluationContract(decision_threshold=1.01)
+
+
+def test_skipped_judge_adds_caveats_without_changing_verdict() -> None:
+    from micro_eval.models.artifact import EvidenceItem
+
+    record = _record({
+        ("t", "baseline"): ["pass", "pass", "pass"],
+        ("t", "candidate"): ["fail", "fail", "fail"],
+    })
+    baseline_cell = next(r for r in record.results if r.configuration_id == "baseline")
+    candidate_cell = next(r for r in record.results if r.configuration_id == "candidate")
+    # Baseline cell has a judge score; candidate cell's judge was skipped.
+    record.evaluations.append(EvaluationResult(
+        evaluation_id="judge-1", cell_id=baseline_cell.cell_id, evaluator_type="llm_judge", pass_fail="pass", evidence_refs=["x"],
+    ))
+    baseline_cell.evaluation_refs.append("judge-1")
+    record.evidence.append(EvidenceItem(
+        evidence_id="skip-1", kind="judge_rationale", cell_id=candidate_cell.cell_id, status="skipped",
+        summary="LLM judge skipped: judge_error", metadata={"reason": "judge_error"},
+    ))
+    candidate_cell.evidence_refs.append("skip-1")
+
+    decision = build_decision(record)
+
+    assert decision.verdict.value == "regressed"
+    assert "judge_skipped:t" in decision.caveats
+    assert "judge_coverage_mismatch:t" in decision.caveats
+    assert decision.comparison is not None
+    assert {"judge_skipped", "judge_coverage_mismatch"} <= set(decision.comparison.tasks[0].caveats)
+
+
+def test_no_judge_evidence_adds_no_judge_caveats() -> None:
+    decision = build_decision(_record({("t", "baseline"): ["pass"], ("t", "candidate"): ["pass"]}))
+    assert not any(c.startswith("judge_") for c in decision.caveats)

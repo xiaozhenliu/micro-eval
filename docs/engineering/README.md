@@ -5,7 +5,7 @@ authoritative: true
 doc_type: reference
 status: active
 created_at: 2026-06-02T18:00+08:00
-updated_at: 2026-09-27T16:00+08:00
+updated_at: 2026-09-29T13:01+08:00
 owner: micro-eval maintainers
 source_of_truth: true
 tags:
@@ -26,18 +26,19 @@ Never let one fact have multiple authoritative sources. Before implementing, dec
 
 | Question | Authoritative source | May this directory redefine it |
 |---|---|---|
-| Why the product exists, which business problem it solves | `micro-eval-brd.md` | No |
-| Long-term modules, architecture invariants, Stable IDs, evidence model | `docs/superpowers/specs/2026-06-02-unicorn-design.md` Part I | No |
-| Which capabilities are enabled now, which are out of scope, migration phasing | `docs/superpowers/specs/2026-06-02-unicorn-design.md` §9–§10 (historical MVP profile: `docs/_archive/2026-06-02-mvp-profile.md`) | No |
-| How micro-eval's own code is tested | `docs/superpowers/specs/2026-06-02-test-architecture.md` | No |
+| Initial business assumptions and rationale (historical context) | `micro-eval-brd.md`; current choices belong to the PRD | No |
+| Users, requirements, product boundaries and approval decisions | Root `micro-eval-prd.md` (private development document) | No |
+| Long-term modules, architecture invariants, Stable IDs, evidence model | `docs/superpowers/specs/architecture.md` Part I | No |
+| Technical implementation context and historical MVP projection | `docs/superpowers/specs/architecture.md` §9–§10; released capabilities require CHANGELOG/release evidence | No |
+| How micro-eval's own code is tested | `docs/superpowers/specs/testing.md` | No |
 | How code is organized, implementation trade-offs, stack constraints | `docs/engineering/*` | Yes |
 
 Conflict resolution:
 
 1. The user's current explicit instruction wins.
 2. Repository rules in `AGENTS.md` win over engineering guidelines.
-3. Unicorn Part I wins over the MVP profile.
-4. The MVP profile wins over implementation plans.
+3. The PRD owns product requirements; current specs own technical contracts. Resolve a conflict explicitly and update each affected source before implementation.
+4. Archived MVP profiles and implementation plans cannot redefine current requirements or contracts; Linear owns implementation scope and status.
 5. Engineering guidelines win over ad-hoc implementation preferences.
 
 ## Which file to read when

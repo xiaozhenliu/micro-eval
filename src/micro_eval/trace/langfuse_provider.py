@@ -12,6 +12,11 @@ from micro_eval.models.decision import CostMetric
 from micro_eval.models.run import AdapterResult, RunCell
 
 
+def credentials_configured() -> bool:
+    """True when both Langfuse keys are set (the SDK is not imported or called)."""
+    return bool(os.environ.get("LANGFUSE_PUBLIC_KEY") and os.environ.get("LANGFUSE_SECRET_KEY"))
+
+
 class LangfuseProvider:
     """Collect trace metadata from Langfuse when SDK and credentials are available."""
 
@@ -33,7 +38,7 @@ class LangfuseProvider:
     @classmethod
     def from_env(cls) -> "LangfuseProvider | None":
         """Instantiate only when credentials and SDK are available."""
-        if not os.environ.get("LANGFUSE_PUBLIC_KEY") or not os.environ.get("LANGFUSE_SECRET_KEY"):
+        if not credentials_configured():
             return None
         try:
             return cls()

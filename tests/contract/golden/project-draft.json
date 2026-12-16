@@ -19,7 +19,13 @@
       "repetitions": 1,
       "role": "baseline",
       "skills_profile": {},
-      "parameters": {}
+      "parameters": {},
+      "subject": null,
+      "harness": null,
+      "model": null,
+      "params": {},
+      "environment": null,
+      "mount": null
     },
     {
       "id": "candidate",
@@ -38,7 +44,13 @@
       "repetitions": 1,
       "role": "candidate",
       "skills_profile": {},
-      "parameters": {}
+      "parameters": {},
+      "subject": null,
+      "harness": null,
+      "model": null,
+      "params": {},
+      "environment": null,
+      "mount": null
     }
   ],
   "configuration_errors": [],
@@ -91,5 +103,8 @@
     }
   ],
   "warnings": [],
-  "schema_version": "1.0"
+  "schema_version": "1.0",
+  "defaults": {
+    "environment": null
+  }
 }

@@ -15,7 +15,7 @@ micro-eval 以 JSON run 文件作为**权威数据源**。在 JSON store 旁边�
 └── index.db                       ← 派生索引，可从 JSON 重建
 ```
 
-每次 run 完成后，索引会自动更新。v0.3.0 之前已有的 JSON run 可以通过一条命令导入：
+每次 run 完成后，索引会自动更新；旧版本创建的索引在下次打开时会自动升级（按各 run 的 run.json 补写维度摘要和漂移记录）。v0.3.0 之前已有的 JSON run 可以通过一条命令导入：
 
 ```bash
 uv run micro-eval index import-json
@@ -23,101 +23,100 @@ uv run micro-eval index import-json
 
 ## 漂移感知断点
 
-**configuration digest** 是对实际影响 configuration 执行方式的字段所计算的哈希值，包括：`command`、`params`、`repetitions` 和 `skills_profile`。digest 会与每条 run 记录一同存入索引。
+每次 run 会为每个 configuration 列记录每个**维度**一个摘要：`harness`、`model`、`params`、`subject`、`environment`。摘要是该维度内容的 SHA-256 哈希，不包含 secret 值，并与每条 run 记录一同存入索引。
 
-当你在多次 run 中复用同一个 configuration id，但修改了其内容——例如指向新的 agent 命令或调整超时时间——digest 就会发生变化。micro-eval 会在这两次 run 之间记录一个**漂移断点**：
+当你在多次 run 中复用同一个 configuration id，而它的某个摘要发生变化时，micro-eval 会在这两次 run 之间记录一个**漂移断点**，后一次 run 会指出是哪一列的哪个维度变了：
 
 ```
-Run 1 (2026-06-10)  Run 2 (2026-06-11)  ⚡ DRIFT  Run 3 (2026-06-14)  Run 4 (2026-06-15)
-[digest: a3f9...]   [digest: a3f9...]             [digest: c1d7...]   [digest: c1d7...]
-                                          ↑
-                              config.command 已更改
+Run 1               Run 2               ⚡ DRIFT           Run 3
+subject: a3f9...    subject: a3f9...    subject 已变化     subject: c1d7...
 ```
+
+该 run 的 caveat 里也有同样的信息，例如 `configuration 'cand' changed in dimension subject (a3f9c2b1→c1d7a412) since run <id>; results may not be comparable across runs`。
 
 ::: warning 不要跨断点得出结论
-漂移断点前后的结果属于不同的 configuration——即使 id 相同也是如此。跨断点比较通过率，就像在比较两个不同的 agent，结论会产生误导。趋势图会在图表上直观标注断点，让你清晰看到不连续点的位置。
+漂移断点前后的结果属于不同的 configuration——即使 id 相同也是如此。跨断点比较通过率，就像在比较两个不同的 agent，结论会产生误导。
 :::
 
 ### 触发断点的条件
 
-| 变更字段 | 是否记录断点？ |
-|---------------|---------------------|
-| `command` | 是 |
-| `params` | 是 |
-| `repetitions` | 是 |
-| `skills_profile` | 是 |
-| `description`（仅标签） | 否 |
-| `environment` 变量 | 否 |
+| 同一列在相邻两次 run 之间的变化 | 是否记录断点 |
+|---------------------------------|-------------|
+| skill 文件内容（路径不变也算） | 是，`subject` |
+| `agent.command`、`agent.env`、`agent.timeout_s` 或 `parameters` | 是，`harness` |
+| 任务的隔离设置 | 是，`environment` |
+| `repetitions` | 否 |
+| configuration 的 `name` 或 `role` | 否 |
+
+只比较各维度的摘要，所以不属于任何维度的设置不会产生漂移。`agent.env` 的值变化会显示为 `harness` 变化，提示里不会出现该值。
+
+::: tip 维度摘要出现之前记录的 run
+更早的 run 没有按维度的摘要，不参与按维度比较：与这类 run 相邻的点退回整个 run 的配置哈希比较（`drift_basis: "legacy"`），它说不出是哪个维度变了，只改 `repetitions` 时也会变化。
+:::
 
 ## 通过 API 查询趋势
 
-Next.js 本地 UI 暴露了一个 `/api/trends` 路由，供趋势图表页面调用。你也可以直接查询该路由用于脚本或调试。
-
-**必填参数：** `config_id`——你想查看的 configuration id。
+Next.js 本地 UI 提供 `/api/trends` 路由（服务器模式下还有 `/api/workspaces/[id]/trends`），直接从索引返回趋势序列。可用于脚本或调试。
 
 ```bash
-curl "http://localhost:3000/api/trends?config_id=my-agent"
+curl "http://localhost:3000/api/trends?configuration_id=my-agent"
 ```
 
-**响应示例：**
+不带 `configuration_id` 时，路由为每个已知 configuration 各返回一个序列。每个序列如下：
 
 ```json
 {
-  "config_id": "my-agent",
-  "series": [
+  "configuration_id": "my-agent",
+  "metric": "pass_rate",
+  "points": [
     {
       "run_id": "run_20260610_143022",
-      "timestamp": "2026-06-10T14:30:22Z",
-      "digest": "a3f9c2b1",
-      "pass_rate": 0.72,
-      "p50_latency_ms": 4200,
-      "p95_latency_ms": 9800,
-      "total_cost_usd": 0.031,
-      "breakpoint_after": false
-    },
-    {
-      "run_id": "run_20260611_090155",
-      "timestamp": "2026-06-11T09:01:55Z",
-      "digest": "a3f9c2b1",
-      "pass_rate": 0.75,
-      "p50_latency_ms": 4100,
-      "p95_latency_ms": 9500,
-      "total_cost_usd": 0.029,
-      "breakpoint_after": true
+      "created_at": "2026-06-10T14:30:22+00:00",
+      "value": 0.72,
+      "verdict": "improved",
+      "confidence": "medium",
+      "drift_break": false,
+      "drift_basis": null,
+      "previous_run_id": null,
+      "drift_dimensions": []
     },
     {
       "run_id": "run_20260614_171843",
-      "timestamp": "2026-06-14T17:18:43Z",
-      "digest": "c1d7a412",
-      "pass_rate": 0.81,
-      "p50_latency_ms": 3700,
-      "p95_latency_ms": 8200,
-      "total_cost_usd": 0.027,
-      "breakpoint_after": false
+      "created_at": "2026-06-14T17:18:43+00:00",
+      "value": 0.81,
+      "verdict": "improved",
+      "confidence": "medium",
+      "drift_break": true,
+      "drift_basis": "dimension",
+      "previous_run_id": "run_20260610_143022",
+      "drift_dimensions": [
+        { "dimension": "subject", "previous_digest": "a3f9...", "current_digest": "c1d7..." }
+      ]
     }
   ],
+  "drift_count": 1,
   "breakpoints": [
     {
-      "after_run_id": "run_20260611_090155",
-      "reason": "digest changed: a3f9c2b1 → c1d7a412",
-      "timestamp": "2026-06-14T17:18:43Z"
+      "run_id": "run_20260614_171843",
+      "previous_run_id": "run_20260610_143022",
+      "created_at": "2026-06-14T17:18:43+00:00",
+      "basis": "dimension",
+      "dimensions": ["subject"]
     }
-  ]
+  ],
+  "dimension_breakpoints": { "subject": ["run_20260614_171843"] }
 }
 ```
 
+`breakpoints` 列出所有 `drift_break` 为 true 的点；`dimension_breakpoints` 把同样的 run 按变化的维度分组。`basis` 为 `legacy` 的断点，`dimensions` 为空列表。
+
 ### 可选参数
 
-| 参数 | 默认值 | 说明 |
+| 参数 | 默认值 | 描述 |
 |-----------|---------|-------------|
-| `config_id` | *（必填）* | 要查询的 configuration id |
-| `since` | *（全部 run）* | ISO-8601 时间戳；排除该日期之前的 run |
+| `configuration_id` | *(所有 configuration)* | 要查询的 configuration id |
+| `metric` | `pass_rate` | `pass_rate`、`mean_latency_ms` 或 `total_cost_amount` |
 | `limit` | `50` | 返回的最大 run 数量 |
-
-```bash
-# 6 月 1 日以来的最近 10 次 run
-curl "http://localhost:3000/api/trends?config_id=my-agent&since=2026-06-01T00:00:00Z&limit=10"
-```
 
 ## 在 UI 中查看趋势
 
@@ -153,7 +152,7 @@ uv run micro-eval run --config eval.yaml
 uv run micro-eval ui
 ```
 
-如果两次 run 的 `breakpoint_after` 均为 `false`（相同 digest），则可以直接比较通过率和延迟。
+如果第二次 run 的 `drift_break` 为 `false`（没有任何维度摘要变化），则可以直接比较通过率和延迟。
 
 ### 持续监控 Agent 表现
 
@@ -188,10 +187,10 @@ uv run micro-eval ui
 
 ### 检测基础设施变更的影响
 
-当你升级模型提供商、更改 sandbox 配置或切换隔离级别时，configuration digest 可能会发生变化，从而产生漂移断点。以此为信号，在断点两侧各运行一组更大的 repetition 集，以确认通过率差异是否具有统计意义。
+当你升级模型提供商、更改 sandbox 配置或切换隔离级别时，`harness`、`model` 或 `environment` 摘要可能会发生变化，从而产生漂移断点。以此为信号，在断点两侧各运行一组更大的 repetition 集，以确认通过率差异是否具有统计意义。
 
-::: tip Configuration digest 覆盖执行环境，而非基础设施
-将 OS sandbox 从 `os_policy`（Seatbelt）切换为 `logical`（git worktree）不会改变 configuration digest，因为 `isolation_level` 不在 digest 范围内。只有直接影响 agent 接收内容和执行行为的字段才会被纳入 digest 计算。如果你想比较不同的隔离级别，请使用独立的 configuration id。
+::: tip environment 漂移覆盖声明的设置，不含运行时降级
+`environment` 摘要覆盖任务声明的隔离级别、信任级别和网络策略。把任务从 `logical` 改为 `os_policy` 隔离会改变它并产生断点。运行时 sandbox 不可用而悄悄降级为 `logical`，不属于声明的变化，不会产生断点，而是由该 run 的隔离 caveat 报告。
 :::
 
 ## 重建索引

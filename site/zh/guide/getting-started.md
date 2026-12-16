@@ -49,7 +49,7 @@ cd ui && npm install && cd ..
 
 ```bash
 uv run micro-eval --version
-# micro-eval 0.5.1
+# micro-eval 0.6.0
 ```
 
 ::: tip Shell 别名
@@ -250,14 +250,24 @@ UI 展示：
 ### 快速启动
 
 ```bash
-# 启动团队服务器（Next.js + worker）
-micro-eval serve --port 3000
+# 启动团队服务器（Next.js + worker）。--data-root 指定项目和结果的存放
+# 位置（默认 ~/.micro-eval-server）。
+# --host 0.0.0.0 绑定共享网卡，团队成员才能访问；个人自用请改用
+# --host 127.0.0.1（仅本机可打开）。
+micro-eval serve --data-root /data/eval-server --host 0.0.0.0 --port 3000
 ```
 
-团队成员通过浏览器访问 `http://<server-ip>:3000`。
+团队成员用启动日志 **Host allowlist** 行里列出的名字打开服务器（例如
+`http://<主机名>:3000`——机器的 hostname 与 FQDN 会自动加入白名单）。
+**裸 IP 默认不可用**：防 DNS-rebinding 的代理会对不在白名单的 Host 头返回
+400。要让成员使用 `http://192.168.1.20:3000` 这类地址，请把
+`"192.168.1.20:3000"` 加入数据根目录 `server.json` 的 `allowed_hosts` 并
+重启服务器。服务器没有身份认证——只绑定可信内网的网卡，绝不要把
+`0.0.0.0` 暴露到公网。
 
 ### 服务器模式新增能力
 
+- **快速比较** — 服务器首页用一个 prompt 比较两个 skill（或一个 skill 对不挂载），并排盲投后揭示身份；见[快速比较](/zh/guide/quick-compare)
 - **Workspace** — 每位成员创建独立的 workspace，拥有各自的 `eval.yaml` 和 run 历史
 - **模板** — 共享的只读模板库；成员从模板创建 workspace
 - **Run 队列** — 成员在浏览器中将 run 加入队列，worker 进程串行执行

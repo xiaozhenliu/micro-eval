@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { getMemberName, setMemberName as persistMemberName } from "@/lib/member-identity";
 import { TaskInputSchema, type TaskDraft, type ProjectDraft, type ExpectationInput } from "@/lib/project-schema";
-import { slugifyId } from "@/lib/agent-presets";
+import { slugifyId } from "@/lib/form-helpers";
 
 interface TaskFormProps {
   workspaceId: string;

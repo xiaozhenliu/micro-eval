@@ -1,6 +1,6 @@
 # CLI Commands
 
-Complete reference for all `micro-eval` commands. Current version: **0.5.1**.
+Complete reference for all `micro-eval` commands. Current version: **0.6.0**.
 
 ## Configuration Lookup Order
 
@@ -84,6 +84,7 @@ micro-eval validate [OPTIONS]
 |--------|------|---------|-------------|
 | `--config PATH` | path | _(lookup order)_ | Path to the root config file. |
 | `--format` | `text` \| `json` | `text` | Output format. Use `json` for machine-readable diagnostics in CI. |
+| `--subject-root ALIAS=PATH` | string (repeatable) | _(none)_ | Register an extra subject root. Passing any flag replaces the three default user-level roots; `project` is reserved and cannot be redeclared. |
 
 **What it checks**
 
@@ -93,6 +94,7 @@ micro-eval validate [OPTIONS]
 - A `git_repo` `ref` resolves strictly to exactly one commit (branches, tags — annotated tags peeled to their commit —, SHAs and expressions like `HEAD~1`; option-like values, tree/blob objects, missing or ambiguous refs are refused). An invalid `ref` fails the plan phase with a non-zero exit and a fixed hint; there is no fallback to `HEAD` or another version. The same rule applies to `run --dry-run`, `build-plan`, and `workspace enqueue`.
 - All `expectations` reference a supported type: `exit_code`, `contains`, `file_exists`, or `command`.
 - Isolation level is available on the current platform (warns if Seatbelt/Bubblewrap is missing and falls back to `logical`).
+- A declared `subject` resolves inside one of the effective subject roots (see [Subject roots](#subject-roots)); JSON diagnostics report the effective roots by alias and availability, never by path.
 
 **Examples**
 
@@ -151,6 +153,7 @@ micro-eval run [OPTIONS]
 | `--max-concurrency N` | int | `4` | Maximum number of agent subprocesses running simultaneously. |
 | `--dry-run` | flag | `false` | Print the resolved RunPlan and exit without invoking any agent. |
 | `--format` | `text` \| `json` | `text` | Progress and summary output format. |
+| `--subject-root ALIAS=PATH` | string (repeatable) | _(none)_ | Register an extra subject root; see [Subject roots](#subject-roots). |
 
 **Execution model**
 
@@ -229,6 +232,30 @@ micro-eval run
 
 ---
 
+## Subject roots
+
+A configuration's `subject` declaration names a **root alias** plus a relative path. Roots are registered explicitly — a free-form absolute path in `eval.yaml` is never valid.
+
+**Default roots**
+
+| Alias | Directory | Notes |
+|-------|-----------|-------|
+| `project` | The project root (per workspace on the Team Server) | Reserved; always present, cannot be redeclared. |
+| `claude-user` | `~/.claude/skills` | Registered only when the directory exists. |
+| `agents-user` | `~/.agents/skills` | Registered only when the directory exists. |
+| `codex-user` | `~/.codex/skills` | Registered only when the directory exists. |
+
+**Explicit roots with `--subject-root ALIAS=PATH`** (repeatable; accepted by `run`, `validate`, `build-plan`, and `serve`):
+
+- Passing any `--subject-root` flag **replaces** the three user-level defaults; only `project` plus the flagged roots remain.
+- Aliases match `^[a-z][a-z0-9-]{0,31}$`; `project` is reserved. Relative paths anchor at the current working directory and `~` is expanded.
+- A registered root may itself be a symlink (resolved once at registration); **below** the root, any symlink at any depth is refused — such entries appear in `micro-eval subjects list` under `skipped` with reason `symlink` instead of being selectable.
+- A flagged directory that does not exist yet is kept and simply unavailable until created; a root overlapping the server data root is refused by `serve`.
+
+The same rules apply to the Team Server, where roots are server-side directories persisted by `serve` in `server.json` (see the [Team Server guide](/guide/team-server)).
+
+---
+
 ## micro-eval list
 
 Lists run records discovered under `.micro-eval/runs/*/run.json`. Useful for finding a `RUN_ID` to pass to `micro-eval report`.
@@ -294,6 +321,10 @@ micro-eval report [OPTIONS]
 | `--run RUN_ID` | string | _(latest run)_ | Run identifier from `micro-eval list`. Defaults to the most recent run. |
 | `--format` | `text` \| `json` \| `html` | `text` | Output format. `html` writes a standalone report file. |
 | `--output PATH` | path | `report.html` | Destination file when `--format html` is used. |
+
+**Cost in the report**
+
+The statistics table shows each column's cost with its source. When only some cells have a cost, the amount reads `at least $X (x/y cells, source)`; a run total line follows the table. Cost reported by Claude Code (`agent_reported`) is followed by a note that it may be a nominal value under a subscription, not a bill. The LLM judge's cost is not included.
 
 **Decision statuses**
 
@@ -366,7 +397,7 @@ Applies a human evaluation to a single run cell and recomputes the run's decisio
 **Synopsis**
 
 ```
-micro-eval apply-evaluation --run-id RUN_ID --cell-id CELL_ID
+micro-eval apply-evaluation --run-id RUN_ID --cell-id CELL_ID [--tag TAG ...]
 ```
 
 **Options**
@@ -375,6 +406,7 @@ micro-eval apply-evaluation --run-id RUN_ID --cell-id CELL_ID
 |--------|------|---------|-------------|
 | `--run-id` | string | _(required)_ | Run identifier from `micro-eval list`. |
 | `--cell-id` | string | _(required)_ | Cell identifier within the run's ResultMatrix. |
+| `--tag` | string, repeatable | _(none)_ | Failure tag for this review (`^[a-z0-9][a-z0-9_-]{0,39}$`, at most 10 distinct, duplicates dropped). An invalid or surplus tag exits with code 1 and writes nothing; the error names the tag's position, not its text. Tags never change the verdict. |
 
 **Stdin payload**
 
@@ -385,6 +417,7 @@ micro-eval apply-evaluation --run-id RUN_ID --cell-id CELL_ID
 | `scores` | object | Optional per-dimension scores. |
 | `comment` | string | Reviewer comment. |
 | `evaluator` | string | Reviewer identity. Defaults to `"human"`. |
+| `failure_tags` | string[] | Optional failure tags; merged before any `--tag` values. |
 
 **Examples**
 
@@ -498,12 +531,16 @@ micro-eval serve [OPTIONS]
 | `--port N` | int | `3000` | Port for the Next.js server. |
 | `--host HOST` | string | `0.0.0.0` | Bind address for the Next.js server. |
 | `--data-root PATH` | path | `~/.micro-eval-server` | Root directory for server-side data (workspaces, queue, templates). |
+| `--subject-root ALIAS=PATH` | string (repeatable) | _(default roots)_ | Register server-side subject roots; see [Subject roots](#subject-roots). |
+| `--quick-compare-max-tools {edit,web,shell}` | choice | `edit` | Highest tool tier a quick compare may request; persisted to `server.json` at every start (omitting it restores `edit`). See [Team Server](/guide/team-server#quick-compare-tool-ceiling). |
 
 **Description**
 
 `micro-eval serve` starts both processes and keeps them alive together. Stopping it (Ctrl-C) shuts down both. For production-like deployments where you want to manage the worker separately, use `micro-eval serve` for the frontend and `micro-eval worker` for the worker.
 
 On first start, the generated `server.json` allows Host values for the machine hostname, FQDN, and `--host` binding address at the serving port; loopback values are also allowed. Startup prints the effective Host allowlist. To accept another name, add its `name:port` value to `allowed_hosts` in `server.json` and restart. An existing explicit list is kept as configured.
+
+The effective subject roots are recomputed on every start and persisted to the `subject_roots` key of `server.json` (like `--host`/`--port`, a restart without `--subject-root` returns to the default user-level roots). The worker, run admission, and the Team Server preview all read this registration. Startup prints a summary line of the effective roots; binding a non-loopback host with default roots additionally warns that the operator's personal skills become visible to every team member. Roots overlapping the data root are refused.
 
 **Examples**
 
@@ -693,6 +730,36 @@ The enqueue command has no `config_overrides` option. Edit the workspace configu
 
 ---
 
+### micro-eval workspace quick-compare
+
+Create a quick-compare workspace from a JSON request on stdin and enqueue it — the command behind the Team Server home page's quick compare form (see [Quick Compare](/guide/quick-compare)). It reads `{"a": <subject id|null>, "b": <subject id|null>, "prompt": string, "repetitions"?: 1|3}`; both sides must be present (use `null` for "nothing mounted"), at least one side must carry a subject, subject ids must resolve against the server's registered roots (`project:` ids are refused), and `repetitions` accepts only the integers `1` or `3`. The prompt never enters an argv and the generated columns use fixed component fields (`harness: claude-code` with the tier in `params.allowed_tools`, no argv); neither is settable from this command.
+
+**Synopsis**
+
+```
+# --data-root must point at the same data root your `micro-eval serve` was
+# started with: the subject roots are read from that server.json. Without
+# it the command falls back to ~/.micro-eval-server — a different server's
+# workspaces (and, per the Quick Compare guide's warning, a data root inside
+# $HOME where the instruction-file isolation does not hold).
+echo '{"a": null, "b": "agents-user:my-skill", "prompt": "hi"}' \
+  | micro-eval workspace quick-compare --owner alice \
+      --data-root /data/eval-server
+```
+
+**Options**
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `--owner TEXT` | string | — (required) | Member on whose behalf the workspace is created. |
+| `--data-root PATH` | path | `~/.micro-eval-server` | Server data root whose `server.json` holds the subject roots. |
+
+**Output**
+
+Success prints the created job as JSON on stdout (`workspace_id`, `workspace_name`, `job_id`, `status`, `position`, `plan_digest`, and the per-column `configurations` id/role/subject mapping). A refusal prints one JSON object on stderr (`{"error", "kind"}`) and exits non-zero; kinds are `validation`, `queue_full` (the created `workspace_id` is included so the run can be enqueued later), `plan_build_failed`, `workspace_unavailable`, and `internal`. Except for `queue_full`, every failure rolls the just-created workspace back.
+
+---
+
 ### micro-eval template create
 
 Create a template from a local directory. Templates are read-only once created; use `template update` to replace content.
@@ -809,12 +876,114 @@ micro-eval build-plan [OPTIONS]
 |--------|------|---------|-------------|
 | `--workspace ID` | string | _(required)_ | Workspace ID to resolve the plan against. |
 | `--overrides JSON` | string | `null` | JSON string of field overrides applied on top of the workspace's `eval.yaml`. |
+| `--subject-root ALIAS=PATH` | string (repeatable) | _(none)_ | Register an extra subject root; see [Subject roots](#subject-roots). |
 
 **Examples**
 
 ```bash
 micro-eval build-plan --workspace ws-abc123 | jq '.cells | length'
 ```
+
+---
+
+### micro-eval subjects list
+
+List the subjects selectable from the effective roots as one JSON object. Read-only: no files are written and no subprocess is started. Use it to discover the exact `root` alias and relative path a configuration's `subject` may reference.
+
+**Synopsis**
+
+```
+micro-eval subjects list (--project DIR [--subject-root ALIAS=PATH ...] | --data-root DIR)
+```
+
+**Options**
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `--project PATH` | path | _(none)_ | Local project root; the roots include `project` plus the defaults (or the `--subject-root` flags). |
+| `--data-root PATH` | path | _(none)_ | Team Server data root: lists exactly the roots persisted by `serve` (no `project` entry). |
+| `--subject-root ALIAS=PATH` | string (repeatable) | _(none)_ | Only with `--project`; replaces the default user-level roots. |
+
+**Output shape**
+
+```json
+{
+  "schema_version": "1.0",
+  "roots": [{"alias": "claude-user", "available": true, "subject_count": 1, "truncated": false}],
+  "subjects": [
+    {"id": "claude-user:review-helper", "alias": "claude-user", "relative_path": "review-helper",
+     "name": "review-helper", "version": "1.2", "digest": "<64 hex>"}
+  ],
+  "skipped": [{"alias": "claude-user", "relative_path": "dbs-foo", "reason": "symlink"}],
+  "skipped_truncated": false,
+  "truncated": false
+}
+```
+
+Each `subjects` entry has exactly six fields (`id` is `<alias>:<relative_path>`); a skill reachable through two roots appears once per alias with the same `digest`. Entries visible but not selectable — symlinked skills (including a skill linked from another root), reserved names such as `.git`, oversized or unreadable candidates — are listed under `skipped` with their own location and a reason, never with the link target. Names that would reveal a declared secret are redacted (reason `redacted`) and are not selectable; directory names the response cannot represent (control characters, backslash, non-UTF-8 bytes) are replaced by a fixed `<invalid-name>` placeholder. Root availability is per registration: a missing root shows `available: false` with an empty list. Errors print one JSON object (`{"error", "kind"}`) to stderr with exit code 1.
+
+---
+
+### micro-eval harness list
+
+Print the harness catalog (`claude-code`, `codex-cli`, `echo`, `custom`) as one JSON object. Read-only: no files are written and no subprocess is started.
+
+```
+micro-eval harness list --format json
+```
+
+Output: `{"schema_version": "1.0", "harnesses": [...]}`. Each harness has `id`, `display_name`, `params` (each with `name`, `type`, `default`, `choices`, `minimum`, `maximum`, `description`), `supported_subject_kinds`, `model_suggestions`, `accepts_model`, and `cost_self_report`. `micro-eval validate` additionally prints each harness-derived column's argv (`Argv: <id>` rows; `columns` with `harness`, `model`, effective `params`, and `argv` in `--format json`, `argv` being `null` for `custom` and argv-style columns).
+
+---
+
+### micro-eval config preview
+
+Preview a configuration draft without saving it. Reads one JSON object from stdin (an `eval.yaml` document as JSON, with `configurations[]` or `matrix`; a matrix draft is expanded and its errors point at `matrix.<key>[<index>]`), writes nothing, and prints one JSON object. It runs the same loader and planner as `micro-eval validate`, so the argv, errors and warnings match what validating the same document would give. Task files and subject roots resolve against `--project`.
+
+```
+micro-eval config preview --project DIR < draft.json
+```
+
+| Option | Description |
+|---|---|
+| `--project DIR` | Project root; task files and the `project` subject root resolve against it (required) |
+| `--data-root DIR` | Team Server mode: strict workspace paths and the server's registered subject roots |
+| `--subject-root ALIAS=PATH` | Subject root, repeatable; replaces the default user-level roots (not with `--data-root`) |
+
+Output:
+
+```json
+{
+  "schema_version": "1.0",
+  "valid": false,
+  "errors": [{"path": "configurations[1].params", "message": "configuration 'b': params entry 1 is not a parameter of harness: claude-code (allowed: max_turns, permission_mode, allowed_tools)"}],
+  "warnings": [],
+  "baseline_id": "a",
+  "columns": [
+    {"id": "a", "harness": "claude-code", "model": "m1", "params": {"max_turns": 5, "permission_mode": "acceptEdits", "allowed_tools": []},
+     "argv": ["claude", "-p", "--setting-sources", "project", "--output-format", "json", "--model=m1", "--permission-mode", "acceptEdits", "--max-turns", "5"],
+     "differing_dimensions": null}
+  ]
+}
+```
+
+`argv` is the redacted derived argv (`null` for `custom` and argv-style columns). `differing_dimensions` lists, for every column except the baseline, the dimensions that differ from the baseline column (`harness` or the folded `agent`, `model`, `params`, `subject`, `environment`); it is `null` for the baseline column and whenever the draft has errors. The baseline is the single column with `role: baseline`, otherwise the first column. Columns that parsed are listed even when another column has errors. `errors[].path` is a field path such as `configurations[1].params`; an empty path means a document-level error. No declared secret value (host `MICRO_EVAL_SECRET_*` or inline `agent.env`) appears in the output.
+
+Exit codes: `0` the draft is valid; `3` the draft has errors (the result above is on stdout); `1` the preview itself failed (stdin is not a JSON object, over 1 MiB, bad project directory, internal error; one `{"error", "kind"}` JSON object on stderr). `2` is the usual usage error.
+
+---
+
+### micro-eval pairwise
+
+The blind comparison backend for two-column runs — the command group behind the compare page. Both subcommands read a single JSON object from stdin and print one JSON object to stdout; on failure they print `{"error", "kind", "reason"}` to stderr and exit 1. Messages never contain absolute paths or column identities. Run them from the project directory that owns the run.
+
+**micro-eval pairwise view --run-id RUN_ID**
+
+Stdin: `{"evaluator": "<member>"}`. Stdout: the blind pairwise view — pairs of `left`/`right` sides (opaque slots, randomized positions, `{status, cost, text, truncated}` each) with `total_pairs`, `voted_pairs`, `skipped_pairs`; while any pair is unvoted the view carries no column identities. After every pair is voted the view switches to revealed and includes the slot-to-configuration mapping.
+
+**micro-eval pairwise vote --run-id RUN_ID**
+
+Stdin: `{"pair_id": string, "winner": "left"|"right"|"same", "comment": string, "evaluator": "<member>", "left_failure_tags": string[], "right_failure_tags": string[]}` (both tag lists optional; each list is written to the human record of the cell shown on that side). Invalid tags fail with reason `invalid_failure_tags` and write nothing. Records two human evaluation records (winner passes, loser fails; `same` passes both) carrying `evaluator_meta.pairwise_vote`. Stdout: the vote response without identity fields. Voting twice on the same pair as the same member fails with kind `conflict`.
 
 ---
 
@@ -892,7 +1061,7 @@ These options are accepted by every command:
 
 ```bash
 micro-eval --version
-# micro-eval 0.5.1
+# micro-eval 0.6.0
 ```
 
 ---

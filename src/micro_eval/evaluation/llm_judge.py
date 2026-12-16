@@ -78,21 +78,77 @@ class DeepEvalJudgeClient:
         )
 
 
-def resolve_judge_client(config: JudgeConfig) -> JudgeClient | None:
-    """Resolve optional judge client, returning None for disabled or unavailable judges."""
+@dataclass(frozen=True)
+class JudgeUnavailable:
+    """Why an enabled judge cannot run; carries only a stable reason and secret names."""
+
+    reason: str
+    missing_secrets: tuple[str, ...] = ()
+
+
+# Stable, lowercase reason strings recorded in judge_rationale skip evidence.
+REASON_MISSING_SECRET = "missing_secret"
+REASON_PROVIDER_UNSUPPORTED = "provider_unsupported"
+REASON_JUDGE_UNAVAILABLE = "judge_unavailable"
+REASON_JUDGE_ERROR = "judge_error"
+
+
+def resolve_judge(config: JudgeConfig) -> tuple[JudgeClient | None, JudgeUnavailable | None]:
+    """Resolve the judge client, or explain why an enabled judge cannot run.
+
+    Returns ``(None, None)`` for a disabled judge. Exception messages are never
+    kept because they may contain secrets or host paths.
+    """
     if not config.enabled:
-        return None
-    for name in config.required_secrets:
-        if name not in os.environ:
-            return None
+        return None, None
+    missing = tuple(name for name in config.required_secrets if name not in os.environ)
+    if missing:
+        return None, JudgeUnavailable(REASON_MISSING_SECRET, missing)
     if config.provider == "deepeval_conversational":
-        return None
+        return None, JudgeUnavailable(REASON_PROVIDER_UNSUPPORTED)
     if config.provider == "deepeval":
         try:
-            return DeepEvalJudgeClient()
+            return DeepEvalJudgeClient(), None
         except Exception:
-            return None
-    return None
+            return None, JudgeUnavailable(REASON_JUDGE_UNAVAILABLE)
+    return None, JudgeUnavailable(REASON_PROVIDER_UNSUPPORTED)
+
+
+def resolve_judge_client(config: JudgeConfig) -> JudgeClient | None:
+    """Resolve optional judge client, returning None for disabled or unavailable judges."""
+    return resolve_judge(config)[0]
+
+
+def _skipped_judge_evidence(
+    *,
+    cell: RunCell,
+    config: JudgeConfig,
+    validation: EvaluationResult,
+    redactor: Redactor,
+    evidence_prefix: str,
+    unavailable: JudgeUnavailable,
+) -> EvidenceItem:
+    """Build the skipped judge_rationale evidence; only reason and secret names are recorded."""
+    summary = f"LLM judge skipped: {unavailable.reason}"
+    metadata: dict[str, str | int | float | bool | None] = {
+        "provider": config.provider,
+        "model": redactor.redact(config.model) if config.model else None,
+        "reason": unavailable.reason,
+        "deterministic_pass_fail": validation.pass_fail,
+    }
+    if unavailable.missing_secrets:
+        names = ",".join(unavailable.missing_secrets)
+        summary += f" (missing secrets: {names})"
+        metadata["missing_secrets"] = names
+    return EvidenceItem(
+        evidence_id=f"{evidence_prefix}::judge-rationale",
+        kind="judge_rationale",
+        cell_id=cell.cell_id,
+        status="skipped",
+        severity="warning",
+        summary=redactor.redact(summary)[:500],
+        metadata=metadata,
+    )
 
 
 def evaluate_cell_with_judge(
@@ -105,15 +161,31 @@ def evaluate_cell_with_judge(
     redactor: Redactor,
     evidence_prefix: str,
     client: JudgeClient | None,
-) -> tuple[EvaluationResult, EvidenceItem] | None:
-    """Append a supplemental LLM judge evaluation when a judge is configured."""
-    if client is None or not config.enabled:
+    unavailable: JudgeUnavailable | None = None,
+) -> tuple[EvaluationResult | None, EvidenceItem] | None:
+    """Return a supplemental LLM judge evaluation and evidence for one cell.
+
+    Returns None only when the judge is disabled. When it is enabled but cannot
+    run (no client, or the call failed) the evaluation is None and the evidence
+    is a ``skipped`` judge_rationale carrying a stable ``reason``.
+    """
+    if not config.enabled:
         return None
+    skip = unavailable or JudgeUnavailable(REASON_JUDGE_UNAVAILABLE)
+    if client is None:
+        return None, _skipped_judge_evidence(
+            cell=cell, config=config, validation=validation, redactor=redactor,
+            evidence_prefix=evidence_prefix, unavailable=skip,
+        )
     prompt = build_judge_prompt(cell=cell, adapter_result=adapter_result, validation=validation, evidence=validation_evidence, redactor=redactor)
     try:
         outcome = client.judge(prompt=prompt, cell=cell, result=adapter_result, config=config)
     except Exception:
-        return None
+        # The exception text is dropped on purpose: it may carry secrets or paths.
+        return None, _skipped_judge_evidence(
+            cell=cell, config=config, validation=validation, redactor=redactor,
+            evidence_prefix=evidence_prefix, unavailable=JudgeUnavailable(REASON_JUDGE_ERROR),
+        )
     rationale = redactor.redact(outcome.rationale)[:500]
     evidence_id = f"{evidence_prefix}::judge-rationale"
     evidence = EvidenceItem(
@@ -126,7 +198,7 @@ def evaluate_cell_with_judge(
         source_kind="evaluation_id",
         metadata={
             "provider": client.name,
-            "model": config.model or None,
+            "model": redactor.redact(config.model) if config.model else None,
             "deterministic_pass_fail": validation.pass_fail,
         },
     )
@@ -136,7 +208,7 @@ def evaluate_cell_with_judge(
         cell_id=cell.cell_id,
         evaluator_type="llm_judge",
         evaluator="llm_judge",
-        evaluator_meta={"provider": client.name, "model": config.model or None, "temperature": config.temperature},
+        evaluator_meta={"provider": client.name, "model": redactor.redact(config.model) if config.model else None, "temperature": config.temperature},
         rubric_hash=_rubric_hash(cell),
         pass_fail=outcome.pass_fail,
         score=outcome.score,

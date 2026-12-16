@@ -23,6 +23,9 @@ function loadWorkspaceRun(workspaceId: string, runId: string): Run | null {
 
   try {
     const run = RunSchema.parse(JSON.parse(fs.readFileSync(runFile, "utf-8")));
+    // run.json embeds the committed decision; the sibling decision.json only
+    // serves old runs without one (plan 3.12.5).
+    if (run.decision !== null) return run;
     const decisionFile = resolveInsideRunDir(runDir, "decision.json");
     if (decisionFile && fs.existsSync(decisionFile)) {
       const decision = DecisionReportSchema.parse(JSON.parse(fs.readFileSync(decisionFile, "utf-8")));
@@ -68,6 +71,7 @@ export default async function WorkspaceRunReviewPage({ params }: PageProps) {
           tasks={run.tasks}
           configurations={run.configurations}
           results={run.results}
+          stoppedByBudget={run.stop_reason === "budget_exceeded"}
         />
         <CostPanel decision={run.decision} />
       </div>

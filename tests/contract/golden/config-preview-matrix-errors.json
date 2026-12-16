@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0",
+  "valid": false,
+  "errors": [
+    {
+      "path": "matrix.params[1]",
+      "message": "matrix.params[1] has the same id as matrix.params[0]; give each value its own id"
+    }
+  ],
+  "warnings": [],
+  "baseline_id": null,
+  "columns": []
+}

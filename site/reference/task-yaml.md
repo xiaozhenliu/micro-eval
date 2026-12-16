@@ -84,7 +84,7 @@ Expectations are deterministic checks executed after the agent subprocess exits.
 
 | Field | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `type` | `string` | yes | — | One of `exit_code`, `contains`, `file_exists`, `command`. |
+| `type` | `string` | yes | — | One of `exit_code`, `contains`, `file_exists`, `command`, `file_scope`, `file_changed`, `change_limit`. |
 | `value` | `string \| int \| null` | no | `null` | Expected value. For `exit_code`: integer. For `contains`: substring string. |
 | `path` | `string \| null` | no | `null` | File path relative to the workspace root. Used by `file_exists`. |
 | `stream` | `string` | no | `"output"` | Which stream to check for `contains`. One of `stdout`, `stderr`, `output` (stdout + stderr combined). |
@@ -179,6 +179,54 @@ command: [pytest, tests/]
 ```
 :::
 
+### Expectation types: `file_scope`, `file_changed`, `change_limit`
+
+These three types judge **which files the agent changed**. They compare a file manifest taken just before the agent runs with one taken right after it exits (before any validator command), so they do not depend on git or on diff text. They work with `blank`, `files` and `git_repo` workspaces on the local provider.
+
+| Type | Fields | Passes when |
+|---|---|---|
+| `file_scope` | `allowed_files: string[]`, `readonly_files: string[]` (give at least one) | No changed path violates either list. |
+| `file_changed` | `path` (glob; `value` is accepted as an alias), `change`: `any` \| `added` \| `modified` \| `deleted` (default `any`) | At least one changed path matches `path` with that kind of change. |
+| `change_limit` | `max_files: int` (>= 0) | The number of changed files is at most `max_files`. |
+
+```yaml
+expectations:
+  - type: file_scope
+    allowed_files: ["page-bounds/page_bounds.py"]   # allow-list
+    readonly_files: ["page-bounds/tests/**"]        # deny-list, wins over allowed_files
+  - type: file_changed
+    path: "page-bounds/page_bounds.py"
+    change: modified
+  - type: change_limit
+    max_files: 2
+```
+
+**Matching rules**
+
+- Globs are POSIX-style, relative to the workspace root (the agent's working directory), and case-sensitive. For a `files` workspace the source is copied under its own name, so write `page-bounds/tests/**`, the same way you write `cwd: "page-bounds"`.
+- `*` does not cross `/`; `**` matches zero or more directories (as a whole path segment only); `?` matches one character; `[abc]` and `[!abc]` are character sets. `dir/` means `dir/**`, and a trailing `**` needs at least one more segment (`dir/**` matches `dir/a` but not `dir`). Brace expansion (`{a,b}`), `!` negation and regular expressions are not supported.
+- Absolute paths, `..`, backslashes, drive prefixes, empty strings and a `**` inside a segment (`a**b`) are rejected when the task is loaded.
+- `allowed_files` is an allow-list: any changed path that matches none of its globs is a violation. Leave it out to disable the allow-list.
+- `readonly_files` is a deny-list: any change to a matching path (added, modified, deleted, mode change or type change) is a violation. If a path matches both lists, `readonly_files` wins.
+- A rename counts as a delete plus an add, and both paths are checked.
+- A symbolic link that is added or modified and points outside the workspace (absolute target, or `..` escaping the root) is always a violation (`symlink_escape`), even if a glob allows it. Links are never followed. This applies only when the task has a `file_scope` expectation.
+- If the manifest cannot be built (too many entries, scan error, remote provider, workspace not ready), the expectation **fails** with `unavailable: <reason>`. It never passes partially or silently.
+- A violation fails the validator, so the cell is `failed`. There is no new cell status. Scope checks still run when the agent times out, because writes before the timeout happened.
+
+**Evidence and artifact**
+
+Each expectation produces its own validation evidence item, for example `file_scope: 2 violation(s): tests/test_x.py (modified), src/new.py (added, not in allowed_files)`. The summary is redacted and cut to 500 characters; the structured violation list holds at most 50 entries (`rule` is `readonly`, `not_allowed` or `symlink_escape`).
+
+Tasks with at least one of these expectations also persist a `workspace-changes.json` artifact (kind `file_changes`): for every change its `path`, `change`, `size_before` and `size_after`, plus `entries_scanned` and `truncated`. It never contains file contents or hashes, paths are redacted, and it counts against `artifact_cap_bytes`. Tasks without these expectations behave exactly as before: no scan, no extra artifact.
+
+**Known limitations (v1)**
+
+- Detection only. Nothing blocks the write; with `logical` isolation an agent can still write anywhere, and the cell simply fails.
+- The manifest is taken after the agent exits and before validator commands. Writes made later by leftover background processes, or while a validator command runs, are not seen. `verify_protected` still covers the validator window, so keep it for protected tests.
+- Bytecode caches (`**/__pycache__/**`, `*.pyc`, `*.pyo`) are ignored. An agent can therefore plant a forged `.pyc` under a read-only directory without `file_scope` noticing, and Python may load it. For Python test checks, keep `verify_protected`, which copies the tests without caches and runs them with `PYTHONDONTWRITEBYTECODE=1`. Setting that variable alone is not enough, because Python still loads `.pyc` files that already exist; the alternative is to run the tests from a clean copy that contains no cache files.
+- Empty directories (creating or deleting them) and anything under the workspace-root `.git` are not detected (a `.git` nested in a subdirectory is scanned like any other path).
+- Remote providers are not supported (the check fails as unavailable). Line-level or content-level patch assertions are not supported.
+
 ---
 
 ## WorkspaceSpec
@@ -195,6 +243,8 @@ Describes the filesystem state the agent sees at startup and the isolation polic
 | `isolation_level` | `string` | no | `"logical"` | One of `logical`, `os_policy`, `container`, `vm`. |
 | `trust_level` | `string` | no | `"trusted"` | One of `trusted`, `semi_trusted`, `untrusted`, `adversarial`. Informs the sandbox policy. |
 | `network_policy` | `string \| null` | no | `null` | One of `full`, `allowlist`, `none`, or `null` (inherit from configuration). |
+
+`isolation_level`, `trust_level` and `network_policy` are the last default: a configuration's `environment` and `defaults.environment` in `eval.yaml` take precedence for each field ([column environment](/reference/eval-yaml#environment-per-column-isolation)).
 | `fixtures` | `FixtureSource[]` | no | `[]` | Additional files injected into the workspace with optional digest verification. |
 | `toolchain` | `ToolchainSpec \| null` | no | `null` | Runtime and lockfile fingerprint for comparability tracking. |
 
@@ -547,6 +597,9 @@ tags: [sandboxed, untrusted]
 | `contains` | Substring in agent output | `value` (string), `stream` |
 | `file_exists` | File present in workspace | `path` |
 | `command` | External command exits 0 | `command` (argv list), `cwd`, `timeout_s` |
+| `file_scope` | Changed files stay inside `allowed_files` and outside `readonly_files` | `allowed_files`, `readonly_files` |
+| `file_changed` | A matching file was added / modified / deleted | `path` (glob), `change` |
+| `change_limit` | Number of changed files is bounded | `max_files` |
 
 ### WorkspaceSpec — type values
 

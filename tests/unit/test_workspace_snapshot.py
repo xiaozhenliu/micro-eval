@@ -634,8 +634,8 @@ class TestFixtureDigests:
 
 
 class TestMixedPolicies:
-    def test_mixed_isolation_levels_produce_caveat(self, tmp_path: Path) -> None:
-        """Tasks with different isolation levels set sandbox_policy='mixed' and add a caveat (lines 306-308)."""
+    def test_differing_isolation_levels_leave_the_summary_unset(self, tmp_path: Path) -> None:
+        """Tasks with different isolation levels leave the run summary unset: no "mixed" value, no caveat."""
         from micro_eval.models.task import IsolationLevel as TIsolationLevel
 
         project = tmp_path / "project"
@@ -655,8 +655,8 @@ class TestMixedPolicies:
         kwargs = _minimal_snapshot_kwargs(project_root=project, tasks=[task_a, task_b])
         kwargs["task_revisions"] = {"t-logical": "r1", "t-os": "r2"}
         snap = build_same_start_snapshot(**kwargs)
-        assert snap.sandbox_policy == "mixed"
-        assert any("mixed isolation" in c for c in snap.caveats)
+        assert snap.sandbox_policy is None
+        assert not any("mixed" in c for c in snap.caveats)
 
     def test_single_isolation_level_no_mixed_caveat(self, tmp_path: Path) -> None:
         """All tasks sharing isolation level → sandbox_policy is that level (lines 304-305)."""
@@ -674,8 +674,8 @@ class TestMixedPolicies:
         assert snap.sandbox_policy == "logical"
         assert not any("mixed isolation" in c for c in snap.caveats)
 
-    def test_mixed_network_policies_produce_caveat(self, tmp_path: Path) -> None:
-        """Tasks with different network policies add a caveat (lines 314-317)."""
+    def test_differing_network_policies_leave_the_summary_unset(self, tmp_path: Path) -> None:
+        """Tasks with different network policies leave the run summary unset: no "mixed" value, no caveat."""
         from micro_eval.models.task import NetworkPolicy
 
         project = tmp_path / "project"
@@ -695,8 +695,8 @@ class TestMixedPolicies:
         kwargs = _minimal_snapshot_kwargs(project_root=project, tasks=[task_a, task_b])
         kwargs["task_revisions"] = {"t-full": "r1", "t-none": "r2"}
         snap = build_same_start_snapshot(**kwargs)
-        assert snap.network_policy == "mixed"
-        assert any("mixed network" in c for c in snap.caveats)
+        assert snap.network_policy is None
+        assert not any("mixed" in c for c in snap.caveats)
 
     def test_single_network_policy_stored(self, tmp_path: Path) -> None:
         """A single network policy is stored in network_policy field (line 313-314)."""

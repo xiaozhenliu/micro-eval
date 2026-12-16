@@ -15,6 +15,14 @@ interface JobStatusProps {
   pollIntervalMs?: number;
   /** Navigate to the run page as soon as the job is done. */
   autoRedirect?: boolean;
+  /**
+   * Where a finished job lands (GRO-1066, R20): "run" (default, the run
+   * matrix page) or "compare" (the blind side-by-side page, used only by
+   * quick compare jobs). Failed and cancelled jobs never auto-redirect;
+   * "compare" additionally offers a manual "View side-by-side" link when
+   * the run belongs to this workspace.
+   */
+  redirectTo?: "run" | "compare";
 }
 
 const TERMINAL_STATUSES = new Set(["done", "failed", "cancelled"]);
@@ -46,6 +54,7 @@ export function JobStatus({
   jobId,
   pollIntervalMs = 2000,
   autoRedirect = true,
+  redirectTo = "run",
 }: JobStatusProps) {
   const router = useRouter();
   const [job, setJob] = useState<JobView | null>(null);
@@ -104,11 +113,21 @@ export function JobStatus({
   // to that other workspace's run, and never auto-redirect into it (F13).
   const belongsToOtherWorkspace = job !== null && job.workspace_id !== workspaceId;
   const runHref = job?.run_id && !belongsToOtherWorkspace ? `/workspace/${workspaceId}/run/${job.run_id}` : null;
+  // R20: a quick compare job (?then=compare) lands on the blind
+  // side-by-side page instead of the run matrix. The href is built only
+  // from the schema-validated run_id of a job that belongs to this
+  // workspace, so a cross-workspace job yields no compare link either.
+  const compareHref =
+    job?.run_id && !belongsToOtherWorkspace
+      ? `/workspace/${workspaceId}/run/${job.run_id}/compare`
+      : null;
   const isDone = job?.status === "done";
 
   useEffect(() => {
-    if (autoRedirect && isDone && runHref && !belongsToOtherWorkspace) router.replace(runHref);
-  }, [autoRedirect, isDone, runHref, belongsToOtherWorkspace, router]);
+    if (!autoRedirect || !isDone || belongsToOtherWorkspace) return;
+    if (redirectTo === "compare" && compareHref) router.replace(compareHref);
+    else if (runHref) router.replace(runHref);
+  }, [autoRedirect, isDone, runHref, compareHref, redirectTo, belongsToOtherWorkspace, router]);
 
   async function handleCancel() {
     const member = getMemberName();
@@ -203,6 +222,11 @@ export function JobStatus({
       {cancelError && <p className="text-xs text-red-400">{cancelError}</p>}
 
       <div className="flex flex-wrap items-center gap-4 text-sm">
+        {redirectTo === "compare" && compareHref && (
+          <Link href={compareHref} className="text-blue-400 hover:underline">
+            View side-by-side
+          </Link>
+        )}
         {runHref && (
           <Link href={runHref} className="text-blue-400 hover:underline">
             View run

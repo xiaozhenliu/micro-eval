@@ -3,7 +3,7 @@ title: Documentation Standard
 doc_type: reference
 status: active
 created_at: 2026-06-03T08:35+08:00
-updated_at: 2026-08-29T18:09+08:00
+updated_at: 2026-09-29T13:01+08:00
 owner: micro-eval maintainers
 source_of_truth: true
 tags:
@@ -38,7 +38,7 @@ title: Human-readable title
 doc_type: reference
 status: draft
 created_at: 2026-06-03T18:00+08:00
-updated_at: 2026-06-03T18:00+08:00
+updated_at: 2026-09-29T13:01+08:00
 owner: micro-eval maintainers
 source_of_truth: false
 tags:
@@ -89,7 +89,9 @@ docs/release-evidence-YYYY-MM-DD-topic.md
 
 Rules:
 
-- A timestamp in a file name means the document topic/event time, not the last update time; later edits only update `updated_at`.
+- Living product and technical specifications use stable names without dates; keep the root PRD path fixed.
+- A timestamp in a historical file name means the document topic/event time, not the last update time; later annotations update `updated_at`.
+- When migrating a living spec, retain a short `status: superseded`, `source_of_truth: false` pointer at its old path. New references target the canonical file. Historical records and the read-only `.scratch/` archive retain their original references.
 - Development log file names must contain `dev-log`.
 - Decision files under `docs/dev/` should contain `decision` in the file name.
 - Historical or archived documents may keep existing names, but new files should follow the patterns above.
@@ -109,7 +111,7 @@ Rules:
 | `release_evidence` | Release readiness and verification evidence. | `docs/releases/` |
 | `archive` | Superseded historical material. | `docs/_archive/` |
 | `external_reference` | Notes about external references and third-party material. | `docs/references/` |
-| `spec` | Authoritative product, architecture, or test scope specs. | `docs/superpowers/specs/` |
+| `spec` | Product requirements or technical contracts, authoritative within their stated scope. | Root PRD; `docs/superpowers/specs/` |
 
 ## Development log format
 
@@ -121,7 +123,7 @@ title: Development Log - Topic
 doc_type: dev_log
 status: active
 created_at: 2026-06-03T18:00+08:00
-updated_at: 2026-06-03T18:00+08:00
+updated_at: 2026-09-29T13:01+08:00
 owner: micro-eval maintainers
 source_of_truth: false
 tags:
@@ -157,6 +159,23 @@ Development decisions may live under `docs/dev/decisions/` and should record:
 - Review date, if applicable
 
 Use `doc_type: decision` for these files.
+
+## Authority and lifecycle
+
+- The root PRD owns product goals, user needs, boundaries, approval decisions and product-level acceptance. Technical specs own schema, module contracts and implementation invariants. Neither silently overrides the other.
+- Linear owns each implementation step's scope, acceptance criteria, dependencies and live status. The PRD records durable approval/defer decisions and links the relevant tickets; it does not mirror `Todo` / `In Progress` / `Done` fields.
+- The internal roadmap records prioritization rationale and entry conditions. It links requirements and Linear rather than becoming a second backlog.
+- `CHANGELOG.md` and release evidence establish shipped behavior. An approved requirement or an active spec is not delivery evidence.
+- `status: active` means a document is maintained. Requirement approval, implementation and release are separate concepts and must be labelled explicitly.
+- Historical baselines in living documents retain their dates and must say they are snapshots. Superseded proposals move to `_archive/`; continuously maintained specs remain active after individual features ship.
+
+## Change workflow
+
+1. Identify the owning source using `docs/README.md`. Record non-trivial work in Linear before editing.
+2. For product changes, update the PRD decision and user-facing acceptance. For technical changes, update the relevant spec before implementation. Resolve conflicts explicitly and update both when necessary.
+3. Put implementation details and ticket acceptance in Linear or its linked plan. Keep decision records as dated rationale and annotate supersession where a later decision changes them.
+4. After verification, record completion evidence in Linear and a dev log or changelog. Mark a requirement delivered only with release evidence; a completed slice does not complete its parent requirement.
+5. When moving a document, update active navigation, standard Markdown links, wiki links and metadata references. Preserve historical records via old-path pointers. Check both development links and public-projection visibility.
 
 ## Maintenance rules
 

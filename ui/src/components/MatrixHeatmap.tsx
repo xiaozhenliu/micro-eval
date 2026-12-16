@@ -6,9 +6,11 @@ interface MatrixHeatmapProps {
   tasks: string[];
   configurations: string[];
   results: CellResult[];
+  /** The run stopped on its budget: a coordinate without results was never executed. */
+  stoppedByBudget?: boolean;
 }
 
-export function MatrixHeatmap({ runId, tasks, configurations, results }: MatrixHeatmapProps) {
+export function MatrixHeatmap({ runId, tasks, configurations, results, stoppedByBudget = false }: MatrixHeatmapProps) {
   const cells = (taskId: string, configurationId: string) =>
     results.filter((result) => result.task_id === taskId && result.configuration_id === configurationId);
 
@@ -31,20 +33,42 @@ export function MatrixHeatmap({ runId, tasks, configurations, results }: MatrixH
                 <td className="py-2 pr-4 font-mono text-xs">{taskId}</td>
                 {configurations.map((configuration) => {
                   const group = cells(taskId, configuration);
-                  const first = group[0];
-                  const passRate = group.length
-                    ? group.filter((cell) => (cell.pass_fail == null ? cell.status === "pass" : cell.pass_fail === "pass")).length / group.length
+                  // A setup failure means the agent never ran: those cells
+                  // stay out of the pass rate and are shown apart, and ANY
+                  // repetition hitting one is surfaced (not just the first).
+                  const setupFailed = group.filter((cell) => cell.failure_mode === "setup_failed");
+                  const ran = group.filter((cell) => cell.failure_mode !== "setup_failed");
+                  const first = ran[0] ?? group[0];
+                  const link = setupFailed.length === group.length ? group[0] : first;
+                  const passRate = ran.length
+                    ? ran.filter((cell) => (cell.pass_fail == null ? cell.status === "pass" : cell.pass_fail === "pass")).length / ran.length
                     : null;
                   return (
                     <td key={configuration} className="py-2 pr-4">
                       {first ? (
                         <Link
-                          className={`inline-block min-w-24 rounded px-2 py-1 text-center text-xs ${color(passRate, first.status)}`}
-                          href={`/run/${runId}/review#${encodeURIComponent(first.cell_id)}`}
+                          className={`inline-block min-w-24 rounded px-2 py-1 text-center text-xs ${ran.length === 0 ? "border border-dashed border-amber-500 bg-neutral-800 text-neutral-200" : color(passRate, first.status)}`}
+                          href={`/run/${runId}/review#${encodeURIComponent(link.cell_id)}`}
                         >
-                          {formatRate(passRate)} · {group.length} rep
-                          {first.failure_mode && <span className="block text-[10px] opacity-80">{first.failure_mode}</span>}
+                          {ran.length === 0 ? (
+                            // Environment setup failed: show it apart from agent pass rates.
+                            <span className="block text-[10px]">
+                              Setup failed (not an agent result){group.length > 1 ? ` · ${setupFailed.length}/${group.length} rep` : ""}
+                            </span>
+                          ) : (
+                            <>
+                              {formatRate(passRate)} · {ran.length} rep
+                              {first.failure_mode && <span className="block text-[10px] opacity-80">{first.failure_mode}</span>}
+                              {setupFailed.length > 0 && (
+                                <span className="block text-[10px] text-amber-300">
+                                  Setup failed ×{setupFailed.length} (not an agent result)
+                                </span>
+                              )}
+                            </>
+                          )}
                         </Link>
+                      ) : stoppedByBudget ? (
+                        <span className="text-amber-400">stopped: budget</span>
                       ) : (
                         <span className="text-neutral-600">missing</span>
                       )}

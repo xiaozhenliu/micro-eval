@@ -34,21 +34,22 @@ micro-eval 的团队服务器将单台机器变成团队共享的评测服务器
 ## 快速开始
 
 ```bash
-# 在默认端口启动团队服务器
-micro-eval serve
+# 共享团队服务器的推荐配置：显式指定数据根目录并绑定网卡。--host 0.0.0.0
+# 绑定共享网卡，团队成员才能访问；服务器没有身份认证，只应暴露在可信内网。
+micro-eval serve --data-root /data/eval-server --host 0.0.0.0 --port 8080
 
-# 指定端口
+# 个人自用、仅回环访问（只有本机能打开）
+micro-eval serve --data-root /data/eval-server --host 127.0.0.1 --port 8080
+
+# 只指定端口（数据根目录默认为 ~/.micro-eval-server，见上）
 micro-eval serve --port 3000
-
-# 使用自定义数据目录（适用于挂载卷或 CI 机器）
-micro-eval serve --data-root /data/eval-server --port 8080
 ```
 
 首次启动时，`micro-eval serve` 会创建数据根目录并初始化其结构：
 
 ```
 ~/.micro-eval-server/
-├── server.json        ← 服务器配置（端口、数据根目录、创建时间）
+├── server.json        ← 服务器配置（端口、数据根目录、subject roots）
 ├── queue.db           ← SQLite WAL 队列
 ├── worker.pid         ← Python worker PID（worker 停止时不存在）
 ├── workspaces/        ← 每个工作区一个目录
@@ -56,6 +57,25 @@ micro-eval serve --data-root /data/eval-server --port 8080
 ```
 
 停止服务器时，发送 `SIGINT`（Ctrl-C）。Next.js 进程立即退出；Python worker 在完成当前运行单元格后停止，不会丢失任何运行数据。
+
+### Subject roots
+
+工作区配置引用的 skill subject 来自登记为 subject root 的**服务器端目录**。`serve` 在每次启动时重新计算并写入 `server.json` 的 `subject_roots` 键（不带 `--subject-root` 重启即恢复默认用户级 roots，与 `--host`/`--port` 一致）；worker、运行入队与浏览器预览统一读取这份登记。`micro-eval subjects list --data-root <dir>` 和 `GET /api/subjects` 展示当前可选项。
+
+- 默认值：`claude-user`（`~/.claude/skills`）、`agents-user`（`~/.agents/skills`）、`codex-user`（`~/.codex/skills`）——只登记实际存在的目录。`project` 始终指每个工作区自己的目录，永不出现在服务器列表中。
+- `--subject-root ALIAS=PATH`（可重复）替换这三个默认值；显式传入的目录即使暂不存在也会保留，之后建好即可被选用，无需再重启。与 data root 重叠的 root 在启动时被拒绝。
+- root 本身可以是软链（登记时解析一次并固定）；root **之下**的任何软链都会被拒绝，并以 `skipped`（原因 `symlink`）出现在列表中而不是成为可选项——请从真实副本所在的 root 选取。
+
+::: warning 共享服务器上的个人 skill
+使用默认 roots 时，操作者个人 skill 的名称与内容摘要对全体成员可见，且这些 skill 可被挂载进运行；运行产物可能回显 skill 内容。绑定非回环地址时，启动日志会就此给出警告。如不接受，请用 `--subject-root` 指向共享目录。
+:::
+
+### 快速比较工具上限 {#quick-compare-tool-ceiling}
+
+`--quick-compare-max-tools {edit,web,shell}`（默认 `edit`）设置[快速比较](/zh/guide/quick-compare#工具权限档位)可请求的最高工具档位。`edit` 只能改文件；`web` 增加 WebSearch 和 WebFetch；`shell` 增加在 OS 沙箱内运行的 Bash。与 `--host`/`--port` 一样，它在每次启动时写入 `server.json`，不带该参数重启即恢复 `edit`。服务端对每个请求的两侧分别校验；浏览器不能抬高上限，`GET /api/quick-compare/limits` 只用来上报，让表单禁用更高档位。因为 Team Server 没有身份认证，提高上限意味着**所有能访问服务器的人**都能以你的用户身份联网或执行命令（受下述限制约束）：只在你信任的机器和网络上设置，且每个请求仍需带成员的确认。
+
+`shell` 档使用的 macOS Seatbelt 沙箱只限制写入；宿主文件、凭据和网络仍可访问。Linux Bubblewrap 未经验证。
+
 
 ::: tip 构建新鲜度检查
 如果 `ui/.next` 下已存在 Next.js 构建产物，`micro-eval serve` 会比较其 `BUILD_ID` 时间戳与 UI 源文件的时间戳。如果任何源文件比构建产物更新，会在 stderr 打印警告：
@@ -112,8 +132,10 @@ micro-eval workspace delete <ws-id>
 
 每个工作区的 **Config** 页面有三个标签页：**Configurations**（配置）、**Tasks**（任务）和 **Advanced**（高级）。前两个标签页通过表单生成 `eval.yaml` 和 `tasks/<id>.yaml`，无需手写 YAML；Advanced 标签页编辑原始 `eval.yaml`，用于表单未覆盖的项目级设置。表单保存会重写相关 YAML：configuration 编辑重写 `eval.yaml`，task 编辑还会重写 `tasks/<id>.yaml`。被重写文件中的手工注释不会保留。
 
+如果只想做一次两列的 skill 比较、不想先搭建工作区，可以直接用首页的[快速比较](/zh/guide/quick-compare)表单——它会自动生成同样的 configuration，并直接带你进入盲评投票。
+
 1. 新建一个工作区并打开它。
-2. 在 **Configurations** 标签页点击 **Add configuration**，选择一个预设——Claude Code、Codex CLI、Echo（一个无副作用的 `cat` 命令，便于测试流水线）或 Custom（自定义 argv）。填写名称、角色（baseline/candidate）和超时时间；只读的命令预览会展示实际执行的命令。
+2. 在 **Configurations** 标签页点击 **Add configuration**，按组成部分搭一列：选 **Harness**（Claude Code、Codex CLI、Echo——一个无副作用的 `cat` 命令，便于测试流水线——或 Custom 自定义 argv），填写 **Model**（下拉有建议值），选择 **Subject**（已注册根目录下的 skill、prompt 或 instructions 文件，也可以不选），再设置该 harness 的参数。填写名称、角色（baseline/candidate）和超时时间。右侧的 **Preview** 区域显示每一列将执行的命令行，以及与 baseline 不同的维度；某个字段有问题时，错误显示在该字段旁。列上的 **Duplicate** 会复制一列，方便只改一处，例如只换 skill；值是已声明 secret 的环境变量不会被复制（表单会列出键名，请改在「Required secrets」中声明）。Custom 列保留 argv 编辑器。Custom 列还可以编辑 **Mount** 挂载规则：skill 目录（`target_dir`）、instructions 文件（`target_file`），以及是否把 prompt 文件作为 `{subject_file}` 交给程序；不允许的路径会显示在对应字段旁。**Environment** 区设置这一列的隔离等级、信任等级、网络策略和内存/CPU 限制；字段留在 **Inherit** 表示依次使用项目默认值、任务里的旧字段和内置值，每个字段下方会显示有效值以及它来自哪一层。区内的 **Project defaults** 编辑对所有列生效的 `defaults.environment`，有自己的 **Save project defaults** 按钮，预览会直接使用尚未保存的默认值。打开一列后不改动直接保存，`eval.yaml` 不变。
 3. 在 **Tasks** 标签页点击 **Add task** 并编写 prompt。可选地添加 expectations（`contains`、`exit_code`、`file_exists` 或 `command`）用于自动校验，并选择工作区类型（blank、files 或 git repo）。
 4. 当至少存在一个配置和一个任务后，工作区页面的设置进度条（**Configurations → Tasks → Run**）会清除警示高亮，**Enqueue Run** 按钮随之变为可用。
 

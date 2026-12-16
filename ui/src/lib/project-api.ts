@@ -13,6 +13,7 @@ import {
   SetRawResultSchema,
   isSafeTaskPath,
   type ConfigurationInput,
+  type DefaultsInput,
   type ProjectDraft,
   type RawConfig,
   type TaskInput,
@@ -46,7 +47,7 @@ function assertSafeTaskPath(relPath: string): void {
   }
 }
 
-function statusForKind(kind: unknown): number {
+export function statusForKind(kind: unknown): number {
   if (kind === "validation") return 400;
   if (kind === "not_found") return 404;
   if (kind === "conflict") return 409;
@@ -64,7 +65,7 @@ function statusForKind(kind: unknown): number {
  * from an unexpected crash), never surface it — return a fixed,
  * exit-code-only message instead so nothing internal leaks (F8/F10).
  */
-function extractCliError(stderr: string, exitCode: number | null): { message: string; status: number } {
+export function extractCliError(stderr: string, exitCode: number | null): { message: string; status: number } {
   const lines = stderr.split("\n");
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     const line = lines[i].trim();
@@ -155,6 +156,14 @@ export function writeRawConfig(wsPath: string, content: string, member: string):
 
 export function setConfiguration(wsPath: string, payload: ConfigurationInput, member: string): ProjectDraft {
   return runConfigCommand(["set-configuration", "--project", wsPath, "--member", member, "--active-workspace-only"], JSON.stringify(payload));
+}
+
+/** Sets or removes `defaults.environment`; nothing else in eval.yaml changes (GRO-1298). */
+export function setDefaultsEnvironment(wsPath: string, payload: DefaultsInput, member: string): ProjectDraft {
+  return runConfigCommand(
+    ["set-defaults-environment", "--project", wsPath, "--member", member, "--active-workspace-only"],
+    JSON.stringify(payload),
+  );
 }
 
 export function removeConfiguration(wsPath: string, id: string, member: string): ProjectDraft {

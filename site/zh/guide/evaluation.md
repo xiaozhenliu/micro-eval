@@ -30,7 +30,7 @@ Task output
 
 ## 第一层：确定性验证器
 
-验证器会自动对结果矩阵中的每个单元格运行。它评估任务规格中定义的四种期望类型，并给出硬性的通过/失败裁定。
+验证器会自动对结果矩阵中的每个单元格运行。它评估任务规格中定义的期望类型，并给出硬性的通过/失败裁定。
 
 ### 期望类型
 
@@ -40,6 +40,9 @@ Task output
 | `contains` | stdout 或 stderr 是否包含所需字符串 |
 | `file_exists` | 工作区中是否存在某文件（可选检查是否非空） |
 | `command` | 后续 shell 命令是否以 0 退出（用于计算型断言） |
+| `file_scope` | 变更文件是否落在 `allowed_files` 内且不触碰 `readonly_files` |
+| `file_changed` | 是否有匹配的文件被新增、修改或删除 |
+| `change_limit` | 变更文件数是否不超过 `max_files` |
 
 ```yaml{6-17}
 tasks:
@@ -61,6 +64,8 @@ tasks:
         command: ["{python}", "-c", "import utils; assert utils.sort([3,1,2]) == [1,2,3]"]
         cwd: "{output_dir}"
 ```
+
+后三种类型比较引擎采集的前后文件清单，因此无需依赖 git 就能判定 agent 动过哪些文件。它们只做事后检测（不阻止写入），并忽略字节码缓存，详见 [task.yaml 参考](/zh/reference/task-yaml#expectation-类型-file-scope、file-changed、change-limit)。
 
 ### 验证器的输出
 
@@ -196,7 +201,7 @@ micro-eval ui
   "evaluation_id": "eval_ghi789",
   "cell_id": "run_01__task_refactor-sort__cfg_gpt4__rep_0",
   "evaluator_type": "human",
-  "evaluator": "zjulxz@hotmail.com",
+  "evaluator": "reviewer@example.com",
   "pass_fail": "pass",
   "score": 0.9,
   "scores": {},

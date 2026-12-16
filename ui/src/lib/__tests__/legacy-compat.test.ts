@@ -8,7 +8,7 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { RunSchema } from "../schema";
+import { AggregationResultSchema, RunSchema } from "../schema";
 
 const GOLDEN_DIR = path.resolve(__dirname, "../../../../tests/contract/golden");
 const legacyRaw: unknown = JSON.parse(
@@ -31,5 +31,14 @@ describe("ISSUE-3: zod RunSchema parses legacy v0.1.x fixture", () => {
     expect(baseline).toBeDefined();
     // pass_rate must be populated (migrated from old stats.passed/total)
     expect(baseline?.pass_rate).toBe(1.0);
+  });
+});
+
+describe("GRO-1290: legacy aggregation mappings", () => {
+  it("keeps a configuration whose id is total_cost", () => {
+    const legacy = { schema_version: "1.0", total_cost: { n_cells: 1, pass_rate: 1 } };
+    const parsed = AggregationResultSchema.parse(legacy);
+    expect(Object.keys(parsed.per_configuration)).toEqual(["total_cost"]);
+    expect(parsed.total_cost).toBeUndefined();
   });
 });

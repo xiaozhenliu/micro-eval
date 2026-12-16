@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import stat
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Iterator
 
 from micro_eval.engine.providers.git_worktree import WorkspaceProviderError
@@ -19,12 +19,27 @@ TRANSFER_CHUNK = 48 * 1024
 TRANSFER_LIMIT = 50 * 1024 * 1024
 ENTRY_LIMIT = 4096
 CONTROL_NAMES = frozenset({".git", ".micro-eval", ".scratch", ".codex", ".agents"})
+_DIR_ANCHOR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
-def safe_relative(value: str) -> Path:
+def safe_relative(value: str, *, allow_prefix: PurePosixPath | None = None) -> Path:
+    """Validate a transfer path; protected names are refused everywhere.
+
+    ``allow_prefix`` is the one narrow exemption (GRO-1295): a mount write
+    may pass through the harness's own target prefix (for example
+    ``.agents/skills``) even though ``.agents`` is a protected name. Only the
+    leading components that equal the prefix are exempt, and only when
+    something follows them; every later component, and every path that does
+    not start with the prefix, goes through the full check unchanged.
+    """
     path = Path(value)
+    checked = path.parts
+    if allow_prefix is not None and checked[: len(allow_prefix.parts)] == allow_prefix.parts:
+        checked = checked[len(allow_prefix.parts):]
     if (not value or not path.parts or len(value.encode()) > 4096 or path.is_absolute()
-            or any(part in {"..", "."} | CONTROL_NAMES for part in path.parts)
+            or any(part in {"..", "."} | CONTROL_NAMES for part in checked)
+            or any(part in {"..", "."} for part in path.parts)
+            or (allow_prefix is not None and not checked)
             or "\x00" in value or "\\" in value):
         raise WorkspaceProviderError("unsafe remote transfer path")
     return path
@@ -110,11 +125,44 @@ def read_source(path: Path, remaining: int, root: Path) -> bytes:
         os.close(fd)
 
 
-def write_host_file(root: Path, relative: Path, data: bytes) -> None:
-    """Write a verified body without following host destination links."""
-    safe_relative(str(relative))
-    root.mkdir(parents=True, exist_ok=True)
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+def open_dir_chain(path: Path | str) -> int:
+    """Open an absolute directory through an ``O_NOFOLLOW`` openat chain.
+
+    Every component from the filesystem root down must be a real directory
+    at open time: an ancestor swapped for a symlink (even one restored right
+    after the open) cannot redirect the returned descriptor. Used for
+    security-relevant host destinations (subject mount roots); legacy
+    single-open callers keep :func:`write_host_file`'s behaviour.
+    """
+    absolute = Path(os.path.abspath(path))
+    try:
+        fd = os.open(os.sep, _DIR_ANCHOR_FLAGS)
+    except OSError as exc:
+        raise WorkspaceProviderError("host directory anchor cannot be opened") from exc
+    try:
+        for part in absolute.parts[1:]:
+            try:
+                child = os.open(part, _DIR_ANCHOR_FLAGS, dir_fd=fd)
+            except OSError as exc:
+                raise WorkspaceProviderError(
+                    "host directory path must not pass through a symlink or missing component"
+                ) from exc
+            os.close(fd)
+            fd = child
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _write_host_file_at(root_fd: int, relative: Path, data: bytes, mode: int) -> None:
+    """Write a verified body beneath an already-opened root directory fd.
+
+    The root fd stays owned by the caller; only the intermediate directory
+    fds opened here are closed here.
+    """
+    fd = root_fd
+    owned = False
     try:
         for part in relative.parts[:-1]:
             try:
@@ -122,8 +170,10 @@ def write_host_file(root: Path, relative: Path, data: bytes) -> None:
             except FileExistsError:
                 pass
             child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-            os.close(fd)
+            if owned:
+                os.close(fd)
             fd = child
+            owned = True
         try:
             existing = os.stat(relative.name, dir_fd=fd, follow_symlinks=False)
         except FileNotFoundError:
@@ -135,13 +185,51 @@ def write_host_file(root: Path, relative: Path, data: bytes) -> None:
                          0o600, dir_fd=fd)
         try:
             with os.fdopen(target, "wb") as stream:
+                os.fchmod(stream.fileno(), mode & 0o700)
                 stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
             os.replace(temporary, relative.name, src_dir_fd=fd, dst_dir_fd=fd)
         finally:
             try:
                 os.unlink(temporary, dir_fd=fd)
             except FileNotFoundError:
                 pass
+    finally:
+        if owned:
+            os.close(fd)
+
+
+def write_host_file(root: Path, relative: Path, data: bytes, *, mode: int = 0o600) -> None:
+    """Write a verified body without following host destination links.
+
+    The temp file keeps the user bits of ``mode`` (owner-executable mounts
+    stay executable); replacement into place is atomic.
+    """
+    safe_relative(str(relative))
+    root.mkdir(parents=True, exist_ok=True)
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        _write_host_file_at(fd, relative, data, mode)
+    finally:
+        os.close(fd)
+
+
+def write_host_file_chained(
+    root: Path, relative: Path, data: bytes, *, mode: int = 0o600,
+    allow_prefix: PurePosixPath | None = None,
+) -> None:
+    """Like :func:`write_host_file`, but the root is fd-anchored.
+
+    The root directory is opened through an ``O_NOFOLLOW`` openat chain from
+    the filesystem root, so a swapped ancestor cannot redirect the write;
+    the root itself must already exist. ``allow_prefix`` is forwarded to
+    :func:`safe_relative` (the single protected-prefix exemption).
+    """
+    safe_relative(str(relative), allow_prefix=allow_prefix)
+    fd = open_dir_chain(root)
+    try:
+        _write_host_file_at(fd, relative, data, mode)
     finally:
         os.close(fd)
 
@@ -153,16 +241,17 @@ import os,sys,json,base64,stat
 p=json.loads(base64.b64decode(sys.argv[1]))
 F=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW
 blocked={'.git','.micro-eval','.scratch','.codex','.agents','.tmp'}
-def directory(path,create=False):
+def directory(path,create=False,exclusive=False):
     if not path.startswith('/') or '..' in path.split('/'):
         raise ValueError('path')
     fd=os.open('/',F)
     try:
-        for part in path.split('/'):
-            if not part: continue
+        parts=[part for part in path.split('/') if part]
+        for index,part in enumerate(parts):
             if create:
                 try: os.mkdir(part,0o700,dir_fd=fd)
-                except FileExistsError: pass
+                except FileExistsError:
+                    if exclusive and index==len(parts)-1: raise
             child=os.open(part,F,dir_fd=fd)
             os.close(fd);fd=child
         return fd
@@ -171,7 +260,7 @@ def directory(path,create=False):
 try:
     op=p['op']; path=p['path']
     if op=='mkdir':
-        fd=directory(path,True);os.close(fd);result=True
+        fd=directory(path,True,bool(p.get('exclusive')));os.close(fd);result=True
     elif op=='list':
         fd=directory(path);result={'entries':[],'skipped':False}; seen=[0]
         inventory_bytes=[len(json.dumps({'ok':True,'value':result},ensure_ascii=True).encode())+1]
@@ -238,6 +327,8 @@ try:
     print(json.dumps({'ok':True,'value':result},ensure_ascii=True))
 except FileNotFoundError:
     print(json.dumps({'ok':p['op']=='exists','value':False}))
+except FileExistsError:
+    print(json.dumps({'ok':False,'error':'exists'}))
 except Exception:
     print('{"ok":false}')
 '''

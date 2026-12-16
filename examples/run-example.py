@@ -19,6 +19,7 @@ ALL_EXAMPLES = [
     "multi-task-matrix",
     "git-workspace-isolation",
     "conversational-eval",
+    "skill-quick-compare",
     "team-server-quickstart",
 ]
 

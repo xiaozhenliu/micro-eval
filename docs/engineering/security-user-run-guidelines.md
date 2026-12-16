@@ -5,7 +5,7 @@ authoritative: true
 doc_type: reference
 status: active
 created_at: 2026-06-03T09:28+08:00
-updated_at: 2026-09-27T16:00+08:00
+updated_at: 2026-10-05T13:00+08:00
 owner: micro-eval maintainers
 source_of_truth: true
 tags:
@@ -69,6 +69,12 @@ This file constrains the security boundaries the product must support, record, o
   - Offline contract tests verify SDK calls against the supported API shapes. They do not prove live cloud isolation, network enforcement, or cleanup. Optional credentialed live tests must be reported separately from offline results.
 - **Local timeout and cancellation**: the shared runner starts a new session for local single-turn commands, sends `SIGTERM` to the process group, then `SIGKILL` after a grace period. This covers descendants that remain in that group; descendants that deliberately leave it are not guaranteed to be cleaned up.
 - **Remote timeout and cancellation**: explicitly terminate the cell sandbox rather than relying only on an SDK wait timeout or sandbox TTL. Normal finalization also cleans up the sandbox. Termination/cleanup errors must be recorded; a failed termination call is not proof that all descendants stopped.
+- **Quick compare tool permissions** (backend implemented by GRO-1238; form and reveal page by GRO-1239; GRO-1201): the quick-compare form may enable `web` or `shell` per column on top of the default `edit` tier. Contract: `docs/superpowers/specs/architecture.md` Part I §7.
+  - The default tier and the server cap (`micro-eval serve --quick-compare-max-tools`) are both `edit`. Team Server has no authentication, so only the operator who starts the server may raise the cap; the server re-validates both columns against it and requires an explicit confirmation field for any non-`edit` tier. The page alone is not a boundary.
+  - `web`: WebFetch runs from the server host and can reach internal network addresses. No address filtering exists in the first version; deployments with sensitive internal services must keep the cap at `edit`.
+  - `shell`: runs only under `os_policy` with `network_policy=full`, for both columns. Seatbelt limits writes only and does not provide confidentiality, so the agent can still read credentials under the home directory and use the network. Writes beyond the cell workspace and its output staging directory are limited to a fixed, code-defined path list determined by measurement (GRO-1236 on macOS Seatbelt): the list is empty, because Claude Code's scratch directory is redirected into the cell's private `<output>/.tmp` through `CLAUDE_CODE_TMPDIR` (not persisted as an artifact) and `~/.claude` is not writable. The list is recorded in the manifest (`tool_permissions` evidence) and shown as a caveat; it never accepts user input. Linux Bubblewrap has not been verified with Claude Code (no HOME mount, login credentials may be unreadable); the caveat says so and docs must not claim otherwise.
+  - If no OS sandbox is available, never degrade silently: require a second explicit warning and confirmation before running unsandboxed, and record it in the manifest and caveats. A cell that degrades after the user confirmed a sandboxed run fails.
+  - `bypassPermissions` must not be used. argv is built from enum tiers and constant tool names; user text never enters argv.
 - Langfuse / DeepEval / LLM judges are future or optional capabilities and must never be required for an MVP run to succeed.
 - Users should not expose high-privilege network credentials to evaluated agents by default. Network restrictions do not make credential exposure safe.
 

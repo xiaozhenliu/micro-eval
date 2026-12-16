@@ -24,6 +24,7 @@ examples/**/report.html
 .codex/
 .omx/
 .plan/
+.local/
 .scratch/
 .superpowers/
 .understand-anything/

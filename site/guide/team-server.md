@@ -34,21 +34,24 @@ Both processes are started by a single command and share the same data root dire
 ## Getting Started
 
 ```bash
-# Start the team server on the default port
-micro-eval serve
+# Recommended for a shared team server: explicit data root and interface
+# binding. --host 0.0.0.0 binds the shared interfaces so team members can
+# reach the server; the server has no authentication, so expose it on a
+# trusted intranet only.
+micro-eval serve --data-root /data/eval-server --host 0.0.0.0 --port 8080
 
-# Specify a port
+# Personal, loopback-only server (only the local machine can open it)
+micro-eval serve --data-root /data/eval-server --host 127.0.0.1 --port 8080
+
+# Specify only a port (data root defaults to ~/.micro-eval-server — see above)
 micro-eval serve --port 3000
-
-# Use a custom data directory (useful for mounted volumes or CI machines)
-micro-eval serve --data-root /data/eval-server --port 8080
 ```
 
 On first start, `micro-eval serve` creates the data root directory and initialises its structure:
 
 ```
 ~/.micro-eval-server/
-├── server.json        ← server config (port, data root, created_at)
+├── server.json        ← server config (port, data root, subject roots)
 ├── queue.db           ← SQLite WAL queue
 ├── worker.pid         ← Python worker PID (absent when worker is stopped)
 ├── workspaces/        ← one directory per workspace
@@ -56,6 +59,25 @@ On first start, `micro-eval serve` creates the data root directory and initialis
 ```
 
 To stop the server, send `SIGINT` (Ctrl-C). The Next.js process will exit immediately; the Python worker finishes the current run cell before stopping, so no run data is lost.
+
+### Subject roots
+
+Skill subjects referenced by workspace configurations come from **server-side directories** registered as subject roots. `serve` recomputes and persists them to the `subject_roots` key of `server.json` on every start (a restart without `--subject-root` returns to the default user-level roots, exactly like `--host`/`--port`); the worker, run admission, and the browser preview all read this one registration. `micro-eval subjects list --data-root <dir>` and `GET /api/subjects` show what is selectable.
+
+- Defaults: `claude-user` (`~/.claude/skills`), `agents-user` (`~/.agents/skills`), `codex-user` (`~/.codex/skills`) — only the directories that exist. `project` always refers to each workspace's own directory and never appears in the server listing.
+- `--subject-root ALIAS=PATH` (repeatable) replaces the three defaults; flagged directories are kept even when missing, so a root created later becomes selectable without another restart. Roots overlapping the data root are refused at startup.
+- A root may itself be a symlink (resolved once at registration); any symlink **below** a root is refused and shows up under `skipped` with reason `symlink` instead of being selectable — select the real copy from its own root instead.
+
+::: warning Personal skills on a shared server
+With the default roots, the names and content digests of the operator's personal skills are visible to every member and those skills can be mounted into runs; run output may echo skill content. When binding a non-loopback host, startup logs a warning about this. Point `--subject-root` at shared directories if that is not acceptable.
+:::
+
+### Quick compare tool ceiling {#quick-compare-tool-ceiling}
+
+`--quick-compare-max-tools {edit,web,shell}` (default `edit`) sets the highest tool tier a [quick compare](/guide/quick-compare#tool-permission-tiers) may request. `edit` only edits files; `web` adds WebSearch and WebFetch; `shell` adds Bash inside an OS sandbox. Like `--host`/`--port` it is persisted to `server.json` on every start, so a restart without the flag restores `edit`. The server checks both sides of every request against it; the browser cannot raise it, and `GET /api/quick-compare/limits` only reports it so the form can disable higher tiers. Because the Team Server has no authentication, raising the ceiling lets **everyone who can reach the server** run commands or browse the web as your user, within the limits below: choose it only on a machine and network you trust, and note that each request must still carry the member's confirmation.
+
+The macOS Seatbelt sandbox used by `shell` limits writes only; host files, credentials and the network stay reachable. Linux Bubblewrap is not verified.
+
 
 ::: tip Build freshness check
 If a Next.js build already exists under `ui/.next`, `micro-eval serve` compares its `BUILD_ID` timestamp against the UI source files. If any source file is newer than the build, it prints a warning to stderr:
@@ -112,8 +134,10 @@ micro-eval workspace delete <ws-id>
 
 Every workspace's **Config** page has three tabs: **Configurations**, **Tasks**, and **Advanced**. The first two build `eval.yaml` and `tasks/<id>.yaml` from forms instead of hand-editing YAML; Advanced edits the raw `eval.yaml` for project-level settings the forms do not cover. Form saves rewrite the affected YAML: configuration edits rewrite `eval.yaml`, and task edits also rewrite `tasks/<id>.yaml`. Hand-written comments in rewritten files are not preserved.
 
+For a two-column skill comparison without setting up a workspace at all, use the home page's [quick compare](/guide/quick-compare) form — it generates this same configuration automatically and takes you straight to blind voting.
+
 1. Create a new workspace and open it.
-2. On the **Configurations** tab, click **Add configuration** and pick a preset — Claude Code, Codex CLI, Echo (a no-op `cat` command useful for testing the pipeline), or Custom for your own argv. Set a name, role (baseline/candidate), and timeout; a read-only command preview shows exactly what will run.
+2. On the **Configurations** tab, click **Add configuration** and build the column from its parts: pick a **Harness** (Claude Code, Codex CLI, Echo — a no-op `cat` command useful for testing the pipeline — or Custom for your own argv), type a **Model** (the list offers suggestions), choose a **Subject** (a skill, prompt or instructions file from the registered roots, or none), and set the harness's parameters. Set a name, role (baseline/candidate), and timeout. The **Preview** area on the right shows the command line each column will run and which dimensions differ from the baseline; a problem in a field is shown at that field. **Duplicate** on a column copies it so you can change one part, for example only the skill; environment variables holding a declared secret are not copied (the form lists their names; declare the secret under Required secrets instead). Custom columns keep an argv editor and also edit their **Mount** rules: the skill directory (`target_dir`), the instructions file (`target_file`) and whether the prompt file reaches the program as `{subject_file}`; a path that is not allowed is shown at its field. The **Environment** section sets this column's isolation level, trust level, network policy and memory/CPU limits; a field left on **Inherit** uses the project defaults, then the task, then the built-in value, and under each field the form shows the effective value and which of those layers it comes from. **Project defaults** inside the section edits `defaults.environment` for every column; it has its own **Save project defaults** button, and the preview already uses unsaved defaults. Opening a column and saving it without a change leaves `eval.yaml` unchanged.
 3. On the **Tasks** tab, click **Add task** and write a prompt. Optionally add expectations (`contains`, `exit_code`, `file_exists`, or `command`) for automatic validation, and pick a workspace type (blank, files, or a git repo).
 4. Once at least one configuration and one task exist, the workspace page's setup strip (**Configurations → Tasks → Run**) clears its warning highlight and the **Enqueue Run** button becomes active.
 

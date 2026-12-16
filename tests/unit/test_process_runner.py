@@ -14,11 +14,21 @@ from micro_eval.engine.process_runner import run_process
 from micro_eval.engine.providers.base import ExecutionRequest
 
 
+# Generous bound for waits that only depend on OS scheduling (interpreter
+# start-up under load); it never delays the passing path.
+SCHEDULING_SLACK_S = 30.0
+
+
 async def _wait_pid_file(path: Path) -> int:
-    async with asyncio.timeout(5):
-        while not path.exists():
+    # The child creates the file before writing the pid (Path.write_text
+    # truncates first), so an existing-but-empty file is not yet a pid.
+    async with asyncio.timeout(SCHEDULING_SLACK_S):
+        while True:
+            if path.exists():
+                text = path.read_text().strip()
+                if text.isdigit():
+                    return int(text)
             await asyncio.sleep(0.01)
-    return int(path.read_text())
 
 
 def _running(pid: int) -> bool:
@@ -70,7 +80,7 @@ async def test_exit_of_leader_does_not_disable_pipe_timeout(tmp_path: Path) -> N
         timeout=5,
     )
     assert result.timed_out
-    await _assert_stopped(int((tmp_path / "child.pid").read_text()))
+    await _assert_stopped(await _wait_pid_file(tmp_path / "child.pid"))
 
 
 async def test_cancellation_terminates_and_reaps_the_owned_session(tmp_path: Path) -> None:
@@ -118,16 +128,18 @@ async def test_escaped_pipe_holder_cannot_block_timeout_completion(
         "print('partial', flush=True); time.sleep(30)"
     )
     try:
+        # The deadline must outlast interpreter start-up so "partial" is
+        # already printed when it fires; the escaped child is still killed.
         result = await asyncio.wait_for(run_process(ExecutionRequest(
-            argv=[sys.executable, "-c", code], cwd=tmp_path, timeout_s=0.3, stdin=stdin,
-        )), timeout=5)
+            argv=[sys.executable, "-c", code], cwd=tmp_path, timeout_s=2.0, stdin=stdin,
+        )), timeout=10)
         assert result.timed_out
         assert result.stdout == "partial\n"
         assert result.stdout_truncated
     finally:
         pid_file = tmp_path / "escaped.pid"
         if pid_file.exists():
-            pid = int(pid_file.read_text())
+            pid = await _wait_pid_file(pid_file)
             if _running(pid):
                 os.kill(pid, signal.SIGKILL)
 
@@ -182,4 +194,4 @@ async def test_successful_leader_does_not_leave_detached_pipe_child(tmp_path: Pa
     )), timeout=5)
     assert result.exit_code == 0
     assert not result.timed_out
-    await _assert_stopped(int((tmp_path / "child.pid").read_text()))
+    await _assert_stopped(await _wait_pid_file(tmp_path / "child.pid"))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import logging
+from collections.abc import Callable
 from pathlib import Path
 
 from micro_eval.engine.adapter import Redactor
@@ -37,6 +38,7 @@ async def simulate_conversation(
     env: dict[str, str],
     redactor: Redactor,
     bridge: SubprocessBridge | None = None,
+    after_bridge_stop: Callable[[], None] | None = None,
 ) -> tuple[object, AdapterResult, list[dict[str, str]]] | None:
     """Phase 1: Drive multi-turn conversation, return test_case + results.
 
@@ -44,6 +46,9 @@ async def simulate_conversation(
     This split enables Invariant #6: deterministic validation between simulation and scoring.
     A supplied bridge is owned by the selected workspace provider; constructing
     a local bridge remains available for legacy direct callers.
+    ``after_bridge_stop`` runs once the bridge has stopped and before any
+    captured text is redacted or logged, so the caller can register secrets
+    the agent wrote during the turns (GRO-1295).
     """
     task = cell.task
     if not task.scenario:
@@ -63,6 +68,7 @@ async def simulate_conversation(
         )
     await bridge.start()
 
+    simulator_error: str | None = None
     try:
         conversation_log: list[dict[str, str]] = []
         bridge_failed = False
@@ -109,10 +115,15 @@ async def simulate_conversation(
 
         test_cases = await asyncio.get_running_loop().run_in_executor(None, _run_simulate)
     except Exception as exc:
-        logger.warning("ConversationSimulator failed: %s", redactor.redact(str(exc)))
-        return None
+        simulator_error = str(exc)
     finally:
         exit_code, stderr = await bridge.stop()
+        if after_bridge_stop is not None:
+            after_bridge_stop()
+
+    if simulator_error is not None:
+        logger.warning("ConversationSimulator failed: %s", redactor.redact(simulator_error))
+        return None
 
     if not test_cases:
         return None

@@ -176,15 +176,43 @@ describe("workspace/queue interlock", () => {
     expect(args).not.toContain("--expected-plan-digest");
   });
 
-  it.each([{}, { max_concurrency: 2 }, null])(
-    "rejects config_overrides (%j) instead of silently ignoring it",
-    async (config_overrides) => {
-      const res = await enqueue(jsonRequest("POST", { config_overrides }), ctx);
-      expect(res.status).toBe(400);
-      expect((await res.json()).error).toBe("config_overrides is not supported");
-      expect(execFileSyncMock).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    ["config_overrides", { config_overrides: { max_concurrency: 2 } }],
+    ["config_overrides", { config_overrides: null }],
+    ["overrides", { overrides: { max_concurrency: 2 } }],
+    ["overrides", { overrides: {} }],
+    ["whatever", { whatever: 1 }],
+    ["whatever", { expected_plan_digest: DIGEST, whatever: 1 }],
+  ])("rejects unsupported field %s instead of silently ignoring it", async (field, payload) => {
+    const res = await enqueue(jsonRequest("POST", payload), ctx);
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toContain("unsupported request field");
+    expect(body.fields).toContain(field);
+    expect(execFileSyncMock).not.toHaveBeenCalled();
+  });
+
+  it.each([[[1]], ["x"], [5], [null]])("rejects non-object JSON body %j", async (payload) => {
+    const res = await enqueue(jsonRequest("POST", payload), ctx);
+    expect(res.status).toBe(400);
+    expect(execFileSyncMock).not.toHaveBeenCalled();
+  });
+
+  it("still enqueues when the body is empty or not parseable JSON", async () => {
+    execFileSyncMock.mockReturnValue(JSON.stringify({ job_id: "job-4", plan_digest: DIGEST }));
+    const req = new Request(`http://localhost/api/workspaces/${WS_ID}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-micro-eval-member": "alice" },
+      body: "{",
+    });
+    expect((await enqueue(req, ctx)).status).toBe(202);
+  });
+
+  it("still accepts an empty object body and a null digest", async () => {
+    execFileSyncMock.mockReturnValue(JSON.stringify({ job_id: "job-3", plan_digest: DIGEST }));
+    expect((await enqueue(jsonRequest("POST", {}), ctx)).status).toBe(202);
+    expect((await enqueue(jsonRequest("POST", { expected_plan_digest: null }), ctx)).status).toBe(202);
+  });
 
   it("rejects a malformed expected_plan_digest before touching the CLI", async () => {
     const res = await enqueue(jsonRequest("POST", { expected_plan_digest: "../x; --data-root /elsewhere" }), ctx);

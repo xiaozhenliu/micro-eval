@@ -72,8 +72,8 @@ If `micro-eval` evolves from a local tool into a hosted service, new service sec
 4. Host header allowlist: Host headers outside the allowlist are rejected (mitigates DNS rebinding).
 
 ### Enqueue configuration overrides
-The v0.4 `POST /api/workspaces/[id]/runs/enqueue` does not accept `config_overrides`;
-a request body containing that field returns `400 Bad Request` instead of silently ignoring it.
+The v0.4 `POST /api/workspaces/[id]/runs/enqueue` does not accept `config_overrides`, `overrides` or any other unknown field;
+a request body containing one returns `400 Bad Request` instead of silently ignoring it.
 The only supported browser request field is the optional `expected_plan_digest`; the run plan is
 built server-side from the workspace configuration. Members cannot override `agent.command`,
 `workspace`, `output_dir`, or `project_root` through an enqueue request.

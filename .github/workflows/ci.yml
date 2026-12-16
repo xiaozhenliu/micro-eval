@@ -127,6 +127,7 @@ jobs:
           - agent-codefix-showdown
           - multi-task-matrix
           - git-workspace-isolation
+          - skill-quick-compare
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5

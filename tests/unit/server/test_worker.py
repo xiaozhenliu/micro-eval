@@ -292,7 +292,7 @@ async def test_worker_timeout_persists_queue_and_run_failure(data_root, monkeypa
     setup_db.close()
 
     class BlockingKernel:
-        def __init__(self, project_root, on_cell_complete=None, cancel_requested=None):
+        def __init__(self, project_root, on_cell_complete=None, cancel_requested=None, subject_roots=None):
             self.store = RunStore(project_root)
 
         async def run(self, run_plan):
@@ -422,3 +422,90 @@ async def test_worker_cancel_between_cells_keeps_partial_run(data_root, monkeypa
     stats = record.decision.aggregation.per_configuration[plan.cells[0].configuration.id]
     assert stats.denominator_policy == "exclude_failed"
     assert stats.n_cells == 1
+
+
+async def test_worker_exception_redacts_agent_env_secret(data_root, monkeypatch, caplog):
+    from micro_eval.models.configuration import AgentSpec, ConfigurationSpec
+    from micro_eval.models.run import RunCell
+    from micro_eval.models.task import TaskSpec
+
+    host_value = "host-worker-secret-1234"
+    agent_value = "agent-worker-secret-5678"
+    key = "MICRO_EVAL_SECRET_WORKER_KEY"
+    monkeypatch.setenv(key, host_value)
+    workspace_id = "ws-20260808T080000Z-87654321"
+    workspace_path = data_root / "workspaces" / workspace_id
+    workspace_path.mkdir(parents=True)
+    (workspace_path / "workspace.json").write_text(
+        json.dumps(
+            {
+                "workspace_id": workspace_id,
+                "name": "error-ws",
+                "owner": "alice",
+                "template_id": None,
+                "template_version": None,
+                "created_at": "2026-08-08T08:00:00+00:00",
+                "description": "",
+            }
+        )
+    )
+    configuration = ConfigurationSpec(
+        id="a", name="A",
+        agent=AgentSpec(name="a", command=["true"], env={key: agent_value}),
+    )
+    plan = RunPlan(
+        run_id="run-error",
+        project_name="error-test",
+        created_at="2026-08-08T08:00:00+00:00",
+        output_dir=".micro-eval/runs",
+        guardrails=Guardrails(),
+        cells=[
+            RunCell(
+                cell_id="t::a::rep-1",
+                task=TaskSpec(id="t", name="T", input_payload=""),
+                configuration=configuration,
+            )
+        ],
+        config_hash="config-hash",
+    )
+    setup_db = QueueDB(data_root / "queue.db")
+    queued = setup_db.enqueue(workspace_id, "alice", plan.model_dump_json())
+    setup_db.close()
+
+    class FailingKernel:
+        def __init__(self, project_root, on_cell_complete=None, cancel_requested=None, subject_roots=None):
+            self.store = RunStore(project_root)
+
+        async def run(self, run_plan):
+            self.store.init_run(run_plan)
+            raise RuntimeError(f"boom host={host_value} agent={agent_value}")
+
+    handlers = {}
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(
+        loop,
+        "add_signal_handler",
+        lambda sig, callback: handlers.setdefault(sig, callback),
+    )
+    monkeypatch.setattr("micro_eval.server.worker.ExecutionKernel", FailingKernel)
+
+    worker_task = asyncio.create_task(worker_loop(data_root, poll_interval=0.01))
+    for _ in range(200):
+        await asyncio.sleep(0.01)
+        inspect_db = QueueDB(data_root / "queue.db")
+        job = inspect_db.get_job(queued["job_id"])
+        inspect_db.close()
+        if job["status"] == "failed":
+            break
+    else:
+        raise AssertionError("worker did not persist failure status")
+
+    handlers[signal.SIGTERM]()
+    await asyncio.wait_for(worker_task, timeout=1)
+
+    record = RunStore(workspace_path).read_run(plan.run_id)
+    run_json = (workspace_path / ".micro-eval" / "runs" / plan.run_id / "run.json").read_text()
+    for text in (job["error"], record.failure_reason or "", run_json, caplog.text):
+        assert host_value not in text
+        assert agent_value not in text
+    assert f"[REDACTED:{key}]" in job["error"]

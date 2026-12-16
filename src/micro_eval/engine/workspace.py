@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import subprocess
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,7 +18,9 @@ from micro_eval.engine.providers.base import ExecutionRequest, IsolationLevel, P
 from micro_eval.engine.providers.git_worktree import GitWorktreeProvider, WorkspaceProviderError
 from micro_eval.engine.providers.os_policy import BubblewrapProvider, SeatbeltProvider
 from micro_eval.engine.providers.remote import E2BProvider, ModalProvider
+from micro_eval.models.column_environment import ENFORCED_RESOURCE_LIMITS, EffectiveEnvironment
 from micro_eval.models.environment import (
+    OS_POLICY_FALLBACK_PREFIX,
     CellSnapshot,
     SameStartSnapshot,
     SnapshotGateResult,
@@ -29,6 +32,14 @@ from micro_eval.models.task import TaskSpec, WorkspaceSpec, WorkspaceType
 
 class WorkspaceError(Exception):
     """Raised when workspace operations fail."""
+
+
+class SetupFailedError(WorkspaceError):
+    """The workspace setup commands failed in this cell's own environment.
+
+    Reported as the cell failure type ``setup_failed``, separate from agent
+    failures: the agent never ran.
+    """
 
 
 class GitRefWorkspaceError(WorkspaceError):
@@ -121,6 +132,7 @@ class WorkspaceManager:
 
     def prepare(
         self, *, cell_id: str, workspace: WorkspaceSpec, caveats: list[str] | None = None,
+        resource_limits: dict[str, int | float] | None = None,
     ) -> PreparedWorkspace:
         """Create an isolated workspace and collect its pre-agent snapshot.
 
@@ -136,7 +148,7 @@ class WorkspaceManager:
         if provider is None and isolation_level == IsolationLevel.os_policy:
             provider = self._registry.select(IsolationLevel.logical)
             caveat = (
-                f"requested isolation os_policy unavailable on {_platform.system()}; "
+                f"{OS_POLICY_FALLBACK_PREFIX} on {_platform.system()}; "
                 f"ran at logical"
             )
             if caveats is not None:
@@ -148,8 +160,21 @@ class WorkspaceManager:
                 f"Registered providers: {[p.name for p in self._registry.providers]}"
             )
 
+        create_kwargs: dict[str, object] = {}
+        if resource_limits:
+            # Defence in depth behind the plan-time check: a limit is only
+            # ever handed to a provider that enforces it, never dropped.
+            unsupported = [
+                key for key in resource_limits if key not in ENFORCED_RESOURCE_LIMITS[isolation_level]
+            ]
+            if unsupported:
+                raise WorkspaceError(
+                    f"resource limit {', '.join(sorted(unsupported))} cannot be enforced at isolation level "
+                    f"'{isolation_level.value}'"
+                )
+            create_kwargs["resource_limits"] = dict(resource_limits)
         try:
-            handle = provider.create(workspace, cell_id=cell_id, run_id=self.run_id)
+            handle = provider.create(workspace, cell_id=cell_id, run_id=self.run_id, **create_kwargs)
         except WorkspaceProviderError as exc:
             raise WorkspaceError(str(exc)) from exc
 
@@ -191,6 +216,7 @@ class WorkspaceManager:
     async def prepare_async(
         self, *, cell_id: str, workspace: WorkspaceSpec, output_dir: Path,
         caveats: list[str] | None = None,
+        resource_limits: dict[str, int | float] | None = None,
     ) -> PreparedWorkspace:
         """Materialize first, then run setup through the selected executor.
 
@@ -200,6 +226,7 @@ class WorkspaceManager:
         creation = asyncio.create_task(asyncio.to_thread(
             self.prepare, cell_id=cell_id,
             workspace=workspace.model_copy(update={"setup": []}), caveats=caveats,
+            resource_limits=resource_limits,
         ))
         prepared = None
         try:
@@ -222,7 +249,7 @@ class WorkspaceManager:
                     prepared.handle.setup_exit_code = result.exit_code
                     prepared.snapshot.setup_exit_code = result.exit_code
                     if result.timed_out or result.exit_code != 0:
-                        raise WorkspaceError(f"workspace setup failed: exit_code={result.exit_code}; {result.stderr}")
+                        raise SetupFailedError(f"workspace setup failed: exit_code={result.exit_code}; {result.stderr}")
                 if not context.is_remote:
                     prepared.snapshot = self.collect_cell_snapshot(
                         prepared.path, setup_exit_code=prepared.handle.setup_exit_code,
@@ -369,8 +396,15 @@ def build_same_start_snapshot(
     python_version: str,
     guardrails_digest: str,
     timestamp: str,
+    environments: Mapping[str, Mapping[str, EffectiveEnvironment]] | None = None,
 ) -> SameStartSnapshot:
-    """Resolve intended run-level comparable start facts."""
+    """Resolve intended run-level comparable start facts.
+
+    ``environments`` is the plan's resolved ``{configuration_id: {task_id:
+    EffectiveEnvironment}}``; it is recorded per column and never summarized
+    into a ``"mixed"`` value. Without it (ad-hoc callers) the legacy task
+    fields stand in for every column and only the run-level summary is set.
+    """
     root = Path(project_root).resolve()
     workspace_types = sorted({task.workspace.type.value for task in tasks}) or ["blank"]
     workspace_type = workspace_types[0] if len(workspace_types) == 1 else "mixed"
@@ -380,14 +414,26 @@ def build_same_start_snapshot(
 
     # Collect isolation/network policy for comparability dimensions
     isolation_levels: set[str] = set()
-    network_policies: set[str] = set()
+    # ``None`` (undeclared) is a value of its own: a summary is only written
+    # when every column and task has the same effective value.
+    network_policies: set[str | None] = set()
     fixture_digests: dict[str, str] = {}
     toolchain_parts: list[str] = []
 
+    if environments:
+        for per_task in environments.values():
+            for effective in per_task.values():
+                isolation_levels.add(effective.isolation_level.value)
+                network_policies.add(
+                    effective.network_policy.value if effective.network_policy is not None else None
+                )
+
     for task in tasks:
-        isolation_levels.add(task.workspace.isolation_level.value)
-        if task.workspace.network_policy is not None:
-            network_policies.add(task.workspace.network_policy.value)
+        if not environments:
+            isolation_levels.add(task.workspace.isolation_level.value)
+            network_policies.add(
+                task.workspace.network_policy.value if task.workspace.network_policy is not None else None
+            )
 
         for fixture in task.workspace.fixtures:
             if fixture.digest:
@@ -456,24 +502,11 @@ def build_same_start_snapshot(
 
     toolchain_fingerprint = canonical_digest(sorted(toolchain_parts)) if toolchain_parts else None
 
-    # Determine sandbox_policy and network_policy for snapshot comparability
-    sandbox_policy: str | None = None
-    if len(isolation_levels) == 1:
-        sandbox_policy = next(iter(isolation_levels))
-    elif len(isolation_levels) > 1:
-        sandbox_policy = "mixed"
-        caveats.append(
-            f"mixed isolation levels in run: {sorted(isolation_levels)}; results may not be comparable"
-        )
-
-    network_policy_value: str | None = None
-    if len(network_policies) == 1:
-        network_policy_value = next(iter(network_policies))
-    elif len(network_policies) > 1:
-        network_policy_value = "mixed"
-        caveats.append(
-            f"mixed network policies in run: {sorted(network_policies)}; results may not be comparable"
-        )
+    # Run-level summary kept for readers of older snapshots: a value only when
+    # every column and task agrees, otherwise ``None``. The per-column record
+    # in ``environments`` is the source of truth; no ``"mixed"`` is written.
+    sandbox_policy = next(iter(isolation_levels)) if len(isolation_levels) == 1 else None
+    network_policy_value = next(iter(network_policies)) if len(network_policies) == 1 else None
 
     return SameStartSnapshot(
         workspace_type=workspace_type,
@@ -487,6 +520,9 @@ def build_same_start_snapshot(
         guardrails_digest=guardrails_digest,
         sandbox_policy=sandbox_policy,
         network_policy=network_policy_value,
+        environments={
+            configuration_id: dict(per_task) for configuration_id, per_task in (environments or {}).items()
+        },
         toolchain_fingerprint=toolchain_fingerprint,
         fixture_digests=fixture_digests,
         workspace_map=workspace_commits if len(unique_commits) > 1 or any(workspace_commits.values()) else None,
@@ -500,8 +536,16 @@ def evaluate_snapshot_gate(
     observed: CellSnapshot,
     *,
     task_id: str | None = None,
+    configuration_id: str | None = None,
+    sibling_setup_failed: Collection[bool] = (),
 ) -> SnapshotGateResult:
-    """Compare intended same-start facts with observed cell facts."""
+    """Compare intended same-start facts with observed cell facts.
+
+    ``sibling_setup_failed`` holds the setup outcomes (``True`` = failed)
+    already observed for OTHER cells of the same column and task. It only
+    matters when the columns declared different environments: a setup that
+    differs between cells of one column is never excused by that difference.
+    """
     if intended is None:
         return SnapshotGateResult(status="warn", mismatch_fields=["same_start_snapshot"], caveats=["missing same-start snapshot"])
 
@@ -514,7 +558,24 @@ def evaluate_snapshot_gate(
         mismatches.append("workspace_map" if intended.workspace_map else "git_commit")
     if intended.dirty is not None and observed.dirty != intended.dirty:
         mismatches.append("dirty")
-    if observed.setup_exit_code not in {None, 0}:
+    setup_failed = observed.setup_exit_code not in {None, 0}
+    setup_ok = observed.setup_exit_code == 0
+    envs_differ = (setup_failed or setup_ok) and _environments_differ_for_task(
+        intended, task_id, configuration_id,
+    )
+    if setup_failed:
+        if envs_differ and False not in sibling_setup_failed:
+            # The columns declared different environments, so a setup that
+            # fails in only one of them is an expected consequence of that
+            # difference, not a start mismatch (architecture.md 3.4.2). It
+            # stays a mismatch when another cell of this same column set up
+            # fine: that difference is not explained by the declaration.
+            caveats.append("setup failed in this column's own environment, which differs from other columns")
+        else:
+            mismatches.append("setup_exit_code")
+    elif setup_ok and envs_differ and True in sibling_setup_failed:
+        # This cell set up fine although another cell of the same column
+        # failed setup: the column is inconsistent with itself.
         mismatches.append("setup_exit_code")
     if observed.cleanup_status == "cleanup_failed":
         caveats.append("workspace cleanup failed; inspect cleanup_error")
@@ -523,6 +584,20 @@ def evaluate_snapshot_gate(
         caveats.append("cell start snapshot differs from intended same-start snapshot")
     status = "warn" if mismatches or caveats else "pass"
     return SnapshotGateResult(status=status, mismatch_fields=mismatches, caveats=caveats)
+
+
+def _environments_differ_for_task(
+    intended: SameStartSnapshot, task_id: str | None, configuration_id: str | None,
+) -> bool:
+    """True when the columns declared different environments for ``task_id``."""
+    if not task_id or configuration_id is None or configuration_id not in intended.environments:
+        return False
+    declared = {
+        canonical_digest(per_task[task_id].digest_material())
+        for per_task in intended.environments.values()
+        if task_id in per_task
+    }
+    return len(declared) > 1
 
 
 def resolve_git_commit(repo: Path, ref: str | None = None) -> str:

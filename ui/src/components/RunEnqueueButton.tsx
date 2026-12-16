@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { PlanSummarySchema, type PlanSummary } from "@/lib/project-schema";
-import { getMemberName, setMemberName as persistMemberName } from "@/lib/member-identity";
+import { setMemberName as persistMemberName } from "@/lib/member-identity";
+import { useMemberName } from "@/lib/use-member-name";
 import { INVALID_GIT_REF_REASON } from "@/lib/refusal-hints";
 
 interface RunEnqueueButtonProps {
@@ -29,7 +30,11 @@ export function RunEnqueueButton({ workspaceId, memberName: memberNameProp, disa
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [memberName, setMemberNameState] = useState(() => memberNameProp ?? getMemberName());
+  const storedMemberName = useMemberName();
+  // A name saved through the inline form overrides the prop; otherwise an
+  // explicit prop (even "") wins over the stored name, as before.
+  const [savedName, setSavedName] = useState<string | null>(null);
+  const memberName = savedName ?? memberNameProp ?? storedMemberName;
   const [showNameInput, setShowNameInput] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const [planSummary, setPlanSummary] = useState<PlanSummary | null>(null);
@@ -126,7 +131,7 @@ export function RunEnqueueButton({ workspaceId, memberName: memberNameProp, disa
     if (!trimmed) return;
 
     persistMemberName(trimmed);
-    setMemberNameState(trimmed);
+    setSavedName(trimmed);
     setShowNameInput(false);
     setError(null);
     fetchPlanSummary();
@@ -134,6 +139,12 @@ export function RunEnqueueButton({ workspaceId, memberName: memberNameProp, disa
 
   function handleConfirm() {
     setShowConfirm(false);
+    // The stored name can be cleared while the preview is open.
+    if (!memberName.trim()) {
+      setShowNameInput(true);
+      setError("Set your name first");
+      return;
+    }
     enqueue(memberName.trim());
   }
 

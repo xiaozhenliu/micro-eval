@@ -7,6 +7,7 @@
     "created_at": "2026-06-14T00:00:00+00:00",
     "completed_at": "2026-06-14T00:01:00+00:00",
     "failure_reason": null,
+    "stop_reason": null,
     "output_dir": ".micro-eval/runs",
     "config_hash": "config-hash-eq",
     "tasks": [
@@ -56,6 +57,7 @@
         ],
         "cell_snapshot": null,
         "snapshot_gate_result": null,
+        "subject_mount": null,
         "conversation_turns": 0,
         "conversation_ref": null
       },
@@ -91,6 +93,7 @@
         ],
         "cell_snapshot": null,
         "snapshot_gate_result": null,
+        "subject_mount": null,
         "conversation_turns": 0,
         "conversation_ref": null
       },
@@ -126,6 +129,7 @@
         ],
         "cell_snapshot": null,
         "snapshot_gate_result": null,
+        "subject_mount": null,
         "conversation_turns": 0,
         "conversation_ref": null
       },
@@ -161,6 +165,7 @@
         ],
         "cell_snapshot": null,
         "snapshot_gate_result": null,
+        "subject_mount": null,
         "conversation_turns": 0,
         "conversation_ref": null
       },
@@ -196,6 +201,7 @@
         ],
         "cell_snapshot": null,
         "snapshot_gate_result": null,
+        "subject_mount": null,
         "conversation_turns": 0,
         "conversation_ref": null
       }
@@ -223,8 +229,26 @@
       "workspace_map": null,
       "sandbox_policy": null,
       "network_policy": null,
+      "environments": {},
       "toolchain_fingerprint": null,
       "fixture_digests": {},
+      "subjects": {},
+      "dimension_digests": {
+        "baseline": {
+          "harness": "11332d2320497048fee7077178f878a0c61659a09b68e4d0aec183ed149595a8",
+          "model": "2c68f21a6e2c7fab9ec496809b43ef8b613e586b0ebb0b90e69aba3748f51812",
+          "params": "4c466d84f0e220ad4b4b132d8666c866f9b15a2afa65a16166e52b962e2975da",
+          "subject": "6cfb227cf2a2b140b6384f363e7f10cae24d5e4e4ac91734023a38fabaa22d0b",
+          "environment": "be06d93a3bc843554bafc174c2b2e545dd516ff4f23d88a44434862badd5019e"
+        },
+        "candidate": {
+          "harness": "11332d2320497048fee7077178f878a0c61659a09b68e4d0aec183ed149595a8",
+          "model": "2c68f21a6e2c7fab9ec496809b43ef8b613e586b0ebb0b90e69aba3748f51812",
+          "params": "4c466d84f0e220ad4b4b132d8666c866f9b15a2afa65a16166e52b962e2975da",
+          "subject": "dcd860f9d8e9a06f22f53cd2ea3804f3e81cd41d0cb5d35900759052f6a82ce6",
+          "environment": "be06d93a3bc843554bafc174c2b2e545dd516ff4f23d88a44434862badd5019e"
+        }
+      },
       "timestamp": "2026-06-14T00:00:00+00:00",
       "caveats": [
         "example same-start caveat"
@@ -243,8 +267,12 @@
           "schema_version": "1.0",
           "amount": 0.01,
           "currency": "USD",
-          "source": "langfuse"
+          "source": "langfuse",
+          "reporter": null,
+          "covered_cells": null,
+          "total_cells": null
         },
+        "cost_sources": [],
         "summary": {}
       },
       {
@@ -256,8 +284,12 @@
           "schema_version": "1.0",
           "amount": 0.02,
           "currency": "USD",
-          "source": "langfuse"
+          "source": "langfuse",
+          "reporter": null,
+          "covered_cells": null,
+          "total_cells": null
         },
+        "cost_sources": [],
         "summary": {}
       },
       {
@@ -269,8 +301,12 @@
           "schema_version": "1.0",
           "amount": null,
           "currency": "USD",
-          "source": "unavailable"
+          "source": "unavailable",
+          "reporter": null,
+          "covered_cells": null,
+          "total_cells": null
         },
+        "cost_sources": [],
         "summary": {}
       },
       {
@@ -282,8 +318,12 @@
           "schema_version": "1.0",
           "amount": 0.05,
           "currency": "USD",
-          "source": "langfuse"
+          "source": "agent_reported",
+          "reporter": "claude-code",
+          "covered_cells": null,
+          "total_cells": null
         },
+        "cost_sources": [],
         "summary": {}
       }
     ],
@@ -341,7 +381,10 @@
             "schema_version": "1.0",
             "amount": 0.03,
             "currency": "USD",
-            "source": "langfuse"
+            "source": "langfuse",
+            "reporter": null,
+            "covered_cells": 2,
+            "total_cells": 3
           },
           "denominator_policy": "include_failed",
           "caveats": []
@@ -365,16 +408,29 @@
             "schema_version": "1.0",
             "amount": 0.05,
             "currency": "USD",
-            "source": "langfuse"
+            "source": "agent_reported",
+            "reporter": "claude-code",
+            "covered_cells": 1,
+            "total_cells": 2
           },
           "denominator_policy": "include_failed",
           "caveats": [
             "low_sample"
           ]
         }
+      },
+      "total_cost": {
+        "schema_version": "1.0",
+        "amount": 0.08,
+        "currency": "USD",
+        "source": "agent_reported + langfuse",
+        "reporter": null,
+        "covered_cells": 3,
+        "total_cells": 5
       }
     },
     "comparison": null,
-    "recommended_action": "record one baseline and one candidate role before comparing configurations"
+    "recommended_action": "record one baseline and one candidate role before comparing configurations",
+    "comparability": null
   }
 }

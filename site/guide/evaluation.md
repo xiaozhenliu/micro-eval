@@ -30,7 +30,7 @@ Task output
 
 ## Layer 1: Deterministic Validator
 
-The validator runs automatically on every cell in the result matrix. It evaluates the four expectation types defined in your task spec and produces a hard pass/fail verdict.
+The validator runs automatically on every cell in the result matrix. It evaluates the expectation types defined in your task spec and produces a hard pass/fail verdict.
 
 ### Expectation Types
 
@@ -40,6 +40,9 @@ The validator runs automatically on every cell in the result matrix. It evaluate
 | `contains` | stdout or stderr contains a required string |
 | `file_exists` | A file is present (and optionally non-empty) in the workspace |
 | `command` | A follow-up shell command exits 0 (for computed assertions) |
+| `file_scope` | Changed files stay inside `allowed_files` and outside `readonly_files` |
+| `file_changed` | A matching file was added, modified or deleted |
+| `change_limit` | The number of changed files is at most `max_files` |
 
 ```yaml{6-17}
 tasks:
@@ -61,6 +64,8 @@ tasks:
         command: ["{python}", "-c", "import utils; assert utils.sort([3,1,2]) == [1,2,3]"]
         cwd: "{output_dir}"
 ```
+
+The last three types compare an engine-taken before/after file manifest, so they judge which files the agent touched without relying on git. They are detection only (they do not block writes) and ignore bytecode caches; see the [task.yaml reference](/reference/task-yaml#expectation-types-file-scope-file-changed-change-limit).
 
 ### What the Validator Produces
 
@@ -196,7 +201,7 @@ After saving an annotation, the decision for that cell is **recomputed immediate
   "evaluation_id": "eval_ghi789",
   "cell_id": "run_01__task_refactor-sort__cfg_gpt4__rep_0",
   "evaluator_type": "human",
-  "evaluator": "zjulxz@hotmail.com",
+  "evaluator": "reviewer@example.com",
   "pass_fail": "pass",
   "score": 0.9,
   "scores": {},

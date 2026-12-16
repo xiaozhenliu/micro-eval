@@ -1,0 +1,78 @@
+{
+  "schema_version": "1.0",
+  "valid": false,
+  "errors": [
+    {
+      "path": "configurations[0].params",
+      "message": "configuration 'claude': params entry 3 is not a parameter of harness: claude-code (allowed: max_turns, permission_mode, allowed_tools)"
+    }
+  ],
+  "warnings": [],
+  "baseline_id": "echo",
+  "columns": [
+    {
+      "id": "echo",
+      "harness": "echo",
+      "model": null,
+      "params": {},
+      "argv": [
+        "{python}",
+        "-m",
+        "micro_eval.harness.echo_agent"
+      ],
+      "differing_dimensions": null,
+      "environment": {
+        "isolation_level": {
+          "value": "logical",
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "trust_level": {
+          "value": "trusted",
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "network_policy": {
+          "value": null,
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "resource_limits": {
+          "value": {},
+          "source": "builtin",
+          "varies_by_task": false
+        }
+      }
+    },
+    {
+      "id": "wrapper",
+      "harness": "custom",
+      "model": null,
+      "params": {},
+      "argv": null,
+      "differing_dimensions": null,
+      "environment": {
+        "isolation_level": {
+          "value": "logical",
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "trust_level": {
+          "value": "trusted",
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "network_policy": {
+          "value": null,
+          "source": "builtin",
+          "varies_by_task": false
+        },
+        "resource_limits": {
+          "value": {},
+          "source": "builtin",
+          "varies_by_task": false
+        }
+      }
+    }
+  ]
+}

@@ -1,4 +1,59 @@
-import type { Run } from "@/lib/schema";
+import { effectiveComparability, type Comparability, type Run } from "@/lib/schema";
+
+// Plain-language names for the comparability dimensions (spec section 7).
+const DIMENSION_LABELS: Record<string, string> = {
+  harness: "harness",
+  model: "model",
+  params: "parameters",
+  agent: "agent (harness, model and parameters)",
+  subject: "subject (skill)",
+  environment: "environment",
+};
+
+function dimensionLabel(name: string): string {
+  return DIMENSION_LABELS[name] ?? name;
+}
+
+/** Which dimensions differ between the two columns, and why not to conclude. */
+export function ComparabilityNotice({ comparability }: { comparability: Comparability | null | undefined }) {
+  if (!comparability) return null;
+  const differing = comparability.differing_dimensions;
+  let body: string;
+  if (comparability.status === "legacy") {
+    body = "This run was planned before per-dimension comparability existed, so only the same-start checks applied.";
+  } else if (comparability.status === "not_comparable") {
+    body =
+      `The two columns differ in ${differing.length} dimensions (${differing.map(dimensionLabel).join(", ")}). ` +
+      "A result difference cannot be attributed to one of them. Change one dimension at a time, " +
+      "or list them in evaluation.tested_dimensions if the multi-dimension comparison is intentional.";
+  } else if (differing.length === 0) {
+    body = "No configuration dimension differs; any difference reflects run-to-run variance.";
+  } else if (differing.length === 1) {
+    body = `The two columns differ in one dimension: ${dimensionLabel(differing[0])}.`;
+  } else {
+    body =
+      `The two columns differ in ${differing.map(dimensionLabel).join(", ")}; ` +
+      "this multi-dimension comparison is declared in evaluation.tested_dimensions.";
+  }
+  const tone = comparability.status === "not_comparable" ? "text-red-300" : "text-neutral-300";
+  return (
+    <div className="mt-4 rounded border border-neutral-800 p-3 text-sm" data-testid="comparability-notice" data-status={comparability.status}>
+      <div className="text-xs text-neutral-400 mb-1" title="Which configuration dimensions differ between baseline and candidate">
+        Differing dimensions
+      </div>
+      <p className={tone}>{body}</p>
+      {comparability.status !== "legacy" && differing.length > 0 && (
+        <ul className="mt-2 flex flex-wrap gap-2" data-testid="differing-dimensions">
+          {differing.map((name) => (
+            <li key={name} className="rounded bg-neutral-800 px-2 py-0.5 font-mono text-xs">
+              {name}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 export function DecisionSummary({ run }: { run: Run }) {
   const decision = run.decision;
@@ -72,6 +127,7 @@ export function DecisionSummary({ run }: { run: Run }) {
           </div>
         </div>
       )}
+      <ComparabilityNotice comparability={effectiveComparability(run)} />
       {decision?.recommended_action && (
         <p className="mt-3 text-sm text-neutral-300">{decision.recommended_action}</p>
       )}

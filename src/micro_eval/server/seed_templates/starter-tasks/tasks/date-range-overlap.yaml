@@ -25,6 +25,9 @@ expectations:
     command: ["{python}", "-m", "micro_eval.tools.verify_protected", "--protected-dir", "tests", "--expected-sha256", "edbc6bc0950eedd56230335ce7bd191433b7e2dbf76da7a1c5599cfb5c520db0"]
     cwd: "date-range-overlap"
     timeout_s: 60
+  - type: file_scope
+    readonly_files: ["date-range-overlap/tests/**"]
+    allowed_files: ["date-range-overlap/date_range_overlap.py"]
 workspace:
   type: files
   files:

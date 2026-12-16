@@ -1,6 +1,6 @@
 # Examples
 
-micro-eval ships 5 source-checkout examples covering 43 tracked capabilities, from deterministic matrix runs and sandboxed workspace isolation to conversational scoring and the Team Server workflow.
+micro-eval ships 6 source-checkout examples covering 45 tracked capabilities, from deterministic matrix runs and sandboxed workspace isolation to per-column skill mounting, conversational scoring, and the Team Server workflow.
 
 ::: tip Source-checkout examples
 Examples live in the repository under `examples/` and are not bundled into the wheel. Clone the repo before running them.
@@ -20,6 +20,7 @@ python examples/run-example.py
 python examples/run-example.py --example multi-task-matrix
 python examples/run-example.py --example git-workspace-isolation
 python examples/run-example.py --example conversational-eval
+python examples/run-example.py --example skill-quick-compare
 python examples/run-example.py --example team-server-quickstart
 ```
 
@@ -44,6 +45,7 @@ The launcher uses `uv run --project` when `uv` is available and falls back to an
 | [Multi-Task Matrix](/examples/multi-task-matrix) | 2 configs × 3 tasks × 2 reps = 12 cells with a deliberately partial-failing candidate | All 4 expectation types and setup commands; `eval.enriched.yaml` adds advanced execution and decision fields |
 | [Git Workspace Isolation](/examples/git-workspace-isolation) | Per-cell `git_repo` worktree isolation and two-run trend analysis | OS policy sandbox, fixture digest, toolchain fingerprint, drift breakpoint |
 | [Conversational Evaluation](/guide/conversational-evaluation) | Multi-turn scoring through DeepEval's ConversationSimulator | JSONL subprocess bridge, 5 conversational metrics, structured RubricSpec; requires DeepEval and an LLM provider |
+| [Skill Quick Compare](/guide/quick-compare) | Offline per-column skill mounting: the same skill name in two versions compared side by side | `subject` mounting, subject evidence (alias + relative path + digest, no host paths), deterministic echo harness; fully offline |
 | [Team Server Quickstart](/guide/team-server) | End-to-end `micro-eval serve` workflow using a deterministic mock agent | Templates, workspaces, HTTP enqueue, member attribution, serial queue; requires one `cd ui && npm run build` |
 
 ## Capability Coverage Matrix
@@ -52,51 +54,53 @@ Use this matrix to find the example that demonstrates the feature you want to le
 
 `docs` = the README provides a configuration snippet; no offline mock path exists for this capability.
 
-| Capability | codefix-showdown | multi-task-matrix | git-workspace-isolation | conversational-eval | team-server |
-|---|:---:|:---:|:---:|:---:|:---:|
-| Matrix execution (Tasks × Configs × Reps) | ✓ | ✓ | ✓ | ✓ | |
-| Multi-task | | ✓ | ✓ | ✓ | |
-| `files` workspace | ✓ | ✓ | | | ✓ |
-| `git_repo` workspace | | | ✓ | | |
-| `blank` workspace | ✓ (eval.blank) | | | | |
-| `exit_code` expectation | | ✓ | | | |
-| `contains` expectation | ✓ | ✓ | ✓ | | ✓ |
-| `file_exists` expectation | | ✓ | | | |
-| `command` expectation | | ✓ | | | |
-| `stdin` input mode | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `file` input mode | ✓ (eval.blank) | | | | |
-| `stdout` output mode | | docs | ✓ | ✓ | |
-| `file` output mode | ✓ | ✓ | | | ✓ |
-| `directory` output mode | | docs | | | |
-| `setup` commands | | ✓ | | | |
-| Process trace | ✓ | ✓ | ✓ | ✓ | ✓ |
-| OS policy sandbox | | | ✓ | | |
-| Fixture digest | | | ✓ | | |
-| Toolchain fingerprint | | | ✓ | | |
-| Trend analysis + drift breakpoint | | | ✓ | | |
-| pass@k / pass^k aggregation | ✓ | ✓ | ✓ | | |
-| Caveat (real trigger) | | ✓ | ✓ | | |
-| Human annotation guide | | | ✓ (README) | | |
-| LLM Judge | | | docs | | |
-| Langfuse trace | | | docs | | |
-| Secrets channel | | | docs | | |
-| E2B VM / Modal container | | | docs | | |
-| Conversational evaluation | | | | ✓ | |
-| JSONL subprocess bridge | | | | ✓ | |
-| Structured RubricSpec | | | | ✓ | |
-| `randomize_execution_order` | | ✓ (enriched) | | | |
-| `skills_profile` | | ✓ (enriched) | | | |
-| `parameters` | | ✓ (enriched) | | | |
-| `denominator_policy: exclude_failed` | | ✓ (enriched) | | | |
-| `inconclusive_policy: block` | | ✓ (enriched) | | | |
-| `stop_on_cell_error: true` | | ✓ (enriched) | | | |
-| `micro-eval serve` | | | | | ✓ |
-| Template management | | | | | ✓ |
-| Workspace management | | | | | ✓ |
-| HTTP API (evaluate) | | | | | ✓ |
-| Member attribution | | | | | ✓ |
-| Serial queue | | | | | ✓ |
-| CSRF protection | | | | | ✓ |
+| Capability | codefix-showdown | multi-task-matrix | git-workspace-isolation | conversational-eval | skill-quick-compare | team-server |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| Matrix execution (Tasks × Configs × Reps) | ✓ | ✓ | ✓ | ✓ | ✓ | |
+| Multi-task | | ✓ | ✓ | ✓ | | |
+| `files` workspace | ✓ | ✓ | | | ✓ | ✓ |
+| `git_repo` workspace | | | ✓ | | | |
+| `blank` workspace | ✓ (eval.blank) | | | | | |
+| `exit_code` expectation | | ✓ | | | | |
+| `contains` expectation | ✓ | ✓ | ✓ | | ✓ | ✓ |
+| `file_exists` expectation | | ✓ | | | | |
+| `command` expectation | | ✓ | | | | |
+| `stdin` input mode | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `file` input mode | ✓ (eval.blank) | | | | | |
+| `stdout` output mode | | docs | ✓ | ✓ | ✓ | |
+| `file` output mode | ✓ | ✓ | | | | ✓ |
+| `directory` output mode | | docs | | | | |
+| `setup` commands | | ✓ | | | | |
+| Process trace | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| OS policy sandbox | | | ✓ | | | |
+| Fixture digest | | | ✓ | | | |
+| Toolchain fingerprint | | | ✓ | | | |
+| Trend analysis + drift breakpoint | | | ✓ | | | |
+| pass@k / pass^k aggregation | ✓ | ✓ | ✓ | | | |
+| Caveat (real trigger) | | ✓ | ✓ | | | |
+| Human annotation guide | | | ✓ (README) | | | |
+| LLM Judge | | | docs | | | |
+| Langfuse trace | | | docs | | | |
+| Secrets channel | | | docs | | | |
+| E2B VM / Modal container | | | docs | | | |
+| Conversational evaluation | | | | ✓ | | |
+| JSONL subprocess bridge | | | | ✓ | | |
+| Structured RubricSpec | | | | ✓ | | |
+| `randomize_execution_order` | | ✓ (enriched) | | | | |
+| `skills_profile` | | ✓ (enriched) | | | | |
+| `subject` mounting (per column) | | | | | ✓ | |
+| Subject evidence (alias + relative path + digest, no host paths) | | | | | ✓ | |
+| `parameters` | | ✓ (enriched) | | | | |
+| `denominator_policy: exclude_failed` | | ✓ (enriched) | | | | |
+| `inconclusive_policy: block` | | ✓ (enriched) | | | | |
+| `stop_on_cell_error: true` | | ✓ (enriched) | | | | |
+| `micro-eval serve` | | | | | | ✓ |
+| Template management | | | | | | ✓ |
+| Workspace management | | | | | | ✓ |
+| HTTP API (evaluate) | | | | | | ✓ |
+| Member attribution | | | | | | ✓ |
+| Serial queue | | | | | | ✓ |
+| CSRF protection | | | | | | ✓ |
 
 ## Config Variants
 

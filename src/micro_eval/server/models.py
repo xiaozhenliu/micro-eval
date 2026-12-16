@@ -7,7 +7,20 @@ import socket
 from datetime import datetime, timezone
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+# Quick-compare tool permission tiers, lowest to highest (architecture Part I
+# section 7). The server cap is one of these; ``edit`` is the default.
+QUICK_COMPARE_TIERS: tuple[str, ...] = ("edit", "web", "shell")
+DEFAULT_QUICK_COMPARE_MAX_TOOLS = "edit"
+QuickCompareTier = Literal["edit", "web", "shell"]
+
+
+def coerce_quick_compare_max_tools(value: object) -> QuickCompareTier:
+    """Return a valid tier, or ``edit`` for anything else (never widens)."""
+    if isinstance(value, str) and value in QUICK_COMPARE_TIERS:
+        return value  # type: ignore[return-value]
+    return "edit"
 
 
 def _compact_utc() -> str:
@@ -64,6 +77,34 @@ class TemplateMeta(BaseModel):
     includes: dict = Field(default_factory=dict)
 
 
+class SubjectRootSetting(BaseModel):
+    """One server-registered subject root (server.json only; never evidence).
+
+    ``path`` is the absolute real path resolved at serve launch, and
+    ``identity`` pins its ``(st_dev, st_ino)`` at the same moment (plan §3.1):
+    a later symlink repoint cannot redirect it, and a plain directory
+    replaced at the same path is reported as unavailable instead of silently
+    serving different content. ``None`` when the directory did not exist at
+    launch (the root becomes available once created). server.json is
+    server-internal state and may carry absolute host paths (spec §3.2.2).
+    """
+
+    model_config = {"extra": "forbid"}
+
+    alias: str
+    path: str
+    identity: tuple[int, int] | None = None
+
+
+class SubjectRootsSetting(BaseModel):
+    """Subject roots persisted by ``serve``; rewritten on every start (R9)."""
+
+    model_config = {"extra": "forbid"}
+
+    mode: Literal["default", "explicit"]
+    roots: list[SubjectRootSetting] = Field(default_factory=list)
+
+
 class ServerConfig(BaseModel):
     schema_version: str = "1.0"
     server_name: str = "team-eval-server"
@@ -74,6 +115,17 @@ class ServerConfig(BaseModel):
     run_timeout_seconds: int = 3600
     worker_poll_interval_seconds: float = 2.0
     allowed_hosts: list[str] = Field(default_factory=list)
+    # None = never written by this version (or a standalone worker): readers
+    # fall back to the default user-level roots of the running process user.
+    subject_roots: SubjectRootsSetting | None = None
+    # Highest tool tier a quick compare may request. Missing or invalid values
+    # fall back to ``edit`` so a damaged server.json can never widen it.
+    quick_compare_max_tools: QuickCompareTier = "edit"
+
+    @field_validator("quick_compare_max_tools", mode="before")
+    @classmethod
+    def _tolerate_invalid_quick_compare_max_tools(cls, value: object) -> QuickCompareTier:
+        return coerce_quick_compare_max_tools(value)
 
     @model_validator(mode="after")
     def populate_default_allowed_hosts(self) -> ServerConfig:

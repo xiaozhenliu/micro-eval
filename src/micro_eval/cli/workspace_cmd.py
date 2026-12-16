@@ -112,6 +112,84 @@ def workspace_delete(
     typer.echo(f"Deleted workspace {workspace_id}")
 
 
+@workspace_app.command(name="quick-compare")
+def workspace_quick_compare(
+    owner: str = typer.Option(..., "--owner", help="Member on whose behalf the workspace is created"),
+    data_root: Path = typer.Option(_default_data_root(), "--data-root"),
+) -> None:
+    """Create a quick-compare workspace from a JSON request on stdin and enqueue it.
+
+    Reads ``{"a": <subject id|null>, "b": <subject id|null>, "prompt": str,
+    "repetitions"?: 1|3}`` from stdin (the only channel user content travels),
+    creates the workspace, writes its task and eval.yaml, and enqueues the
+    run through the standard admission path. Error contract (consumed by
+    ui/src/lib/quick-compare-api.ts): one JSON object on stderr with
+    ``{"error", "kind"}``, exit code 1. Only ``--owner``/`--data-root``
+    exist: the agent argv, subject roots, and harness are never overridable
+    from the command line.
+    """
+    import sys
+
+    from micro_eval.server.quick_compare import QuickCompareError, create_quick_compare
+
+    try:
+        payload = json.loads(sys.stdin.read())
+    except ValueError:
+        typer.echo(
+            json.dumps({"error": "stdin must contain a single JSON object", "kind": "validation"}),
+            err=True,
+        )
+        raise typer.Exit(1)
+    if not isinstance(payload, dict):
+        typer.echo(
+            json.dumps({"error": "stdin JSON must be an object", "kind": "validation"}),
+            err=True,
+        )
+        raise typer.Exit(1)
+    try:
+        result = create_quick_compare(data_root, owner, payload)
+    except QuickCompareError as exc:
+        refusal = {"error": exc.message, "kind": exc.kind}
+        if exc.detail:
+            # Already sanitized by the generator (_safe_detail): the bridge
+            # surfaces it as the 502 detail instead of a bare exit code
+            # (review finding 4).
+            refusal["detail"] = exc.detail
+        if exc.workspace_id is not None:
+            refusal["workspace_id"] = exc.workspace_id
+        typer.echo(json.dumps(refusal), err=True)
+        raise typer.Exit(1)
+    except Exception as exc:  # noqa: BLE001 - last-resort guard, keeps stderr JSON-only
+        typer.echo(
+            json.dumps({"error": f"internal error ({type(exc).__name__})", "kind": "internal"}),
+            err=True,
+        )
+        raise typer.Exit(1)
+    typer.echo(json.dumps(result))
+
+
+@workspace_app.command(name="quick-compare-limits")
+def workspace_quick_compare_limits(
+    data_root: Path = typer.Option(_default_data_root(), "--data-root"),
+) -> None:
+    """Print the server's quick-compare tool tier cap as one JSON object (read-only).
+
+    Consumed by ui/src/lib/quick-compare-api.ts. The output carries only the
+    cap and one boolean saying whether this host has a usable OS sandbox (so
+    the form can warn before a ``shell`` submit); no other server.json content,
+    host path or command output is exposed. A missing or invalid setting
+    reports ``edit``.
+    """
+    from micro_eval.engine.providers.os_policy import local_os_policy_sandbox
+    from micro_eval.server.quick_compare_limits import read_quick_compare_max_tools
+
+    typer.echo(json.dumps({
+        "schema_version": "1.0",
+        "max_tools": read_quick_compare_max_tools(data_root.expanduser()),
+        "sandbox_available": local_os_policy_sandbox() is not None,
+    }))
+
+
 @workspace_app.command(name="enqueue")
 def workspace_enqueue(
     workspace_id: str = typer.Argument(..., help="Workspace ID to run"),

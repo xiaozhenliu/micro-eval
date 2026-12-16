@@ -192,6 +192,10 @@ workspace:
   network_policy: none
 ```
 
+## 每列使用不同环境
+
+上面的隔离字段也可以按列设置，这样一次 run 就能比较同一个 agent 在两种环境下的表现。写在配置的 `environment` 里，或写在 `defaults.environment` 作为整个项目的默认值；每个字段依次从列、`defaults.environment`、任务 `workspace` 字段、`logical` 查找。任务的 `setup` 在各列自己的环境里执行，所以依赖联网的 setup 在 `network_policy: none` 的那一列会失败，并记为 `setup_failed`，与 agent 失败分开显示。见 [Environment](/zh/reference/eval-yaml#environment-列级隔离)。
+
 ## SameStartSnapshot：可比性维度
 
 每次运行都会记录一个 `SameStartSnapshot`——产生结果的条件指纹。只有所有维度都匹配时，两次运行才被视为可直接比较。
@@ -201,8 +205,9 @@ workspace:
 | `workspace_type` | `blank`、`files` 或 `git_repo` |
 | `git_commit` | 锁定的 commit SHA（针对 `git_repo` 工作区） |
 | `fixture_digests` | 每个源文件的 SHA-256（针对 `files` 工作区） |
-| `sandbox_policy` | `logical`、`os_policy`、`vm` 等 |
-| `network_policy` | `full`、`allowlist` 或 `none` |
+| `sandbox_policy` | 所有列级别相同时为 `logical`、`os_policy`、`vm` 等；各列不同时为空 |
+| `network_policy` | 所有列相同时为 `full`、`allowlist` 或 `none`；各列不同时为空 |
+| `environments` | 每列在每个任务上的有效环境 |
 | `toolchain_fingerprint` | Python 版本、uv lockfile 哈希、关键二进制版本 |
 | `config_hash` | 本次运行所用 configuration 块的哈希 |
 

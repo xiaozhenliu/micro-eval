@@ -23,6 +23,7 @@ Security notes (docs/engineering/security-development-guidelines.md):
 
 from __future__ import annotations
 
+import copy
 import fcntl
 import json
 import os
@@ -40,9 +41,18 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
-from micro_eval.config.loader import ConfigError, _parse_task
+from micro_eval.config.loader import (
+    UNENCODABLE_TEXT_MESSAGE,
+    ConfigError,
+    _parse_task,
+    matrix_specs,
+    reject_authored_invocation,
+    unencodable_text_path,
+)
 from micro_eval.engine.adapter import Redactor
-from micro_eval.models.configuration import SAFE_ID_RE, ConfigurationSpec
+from micro_eval.harness.catalog import is_derived
+from micro_eval.models.column_environment import EnvironmentSpec
+from micro_eval.models.configuration import MAX_REPETITIONS, SAFE_ID_RE, ConfigurationSpec, ProjectDefaults
 from micro_eval.models.task import TaskSpec
 
 SECRET_ENV_PREFIX = "MICRO_EVAL_SECRET_"
@@ -131,7 +141,10 @@ def format_validation_error(exc: ValidationError) -> str:
 
 
 def _sanitize_message(message: str, project_dir: Path) -> str:
+    from micro_eval.engine.adapter import Redactor
+
     project_str = str(project_dir)
+    message = Redactor.from_env().redact(message)
     sanitized = message.replace(project_str + os.sep, "")
     return sanitized.replace(project_str, ".")
 
@@ -440,12 +453,33 @@ def _is_legacy_layout(raw: Mapping[str, Any]) -> bool:
     return "configurations" not in raw and ("baseline" in raw or "candidate" in raw)
 
 
+# Shown by ``config show`` and by the column preview when the forms cannot
+# represent the stored layout.
+FORM_LEGACY_LAYOUT_NOTE = (
+    "eval.yaml uses the legacy baseline/candidate layout; the forms cannot edit it until it is "
+    "converted to configurations[] (Advanced tab)"
+)
+FORM_MATRIX_LAYOUT_NOTE = "eval.yaml declares its columns with matrix:; the forms cannot edit it (Advanced tab)"
+
+
 def _reject_legacy_layout(raw: Mapping[str, Any]) -> None:
     if _is_legacy_layout(raw):
         raise ConfigEditError(
             "eval.yaml uses the legacy baseline/candidate layout; convert it to configurations[] "
             "in the Advanced tab before editing with the forms"
         )
+    if "matrix" in raw:
+        # Writing configurations[] next to matrix: would make the file invalid.
+        raise ConfigEditError(
+            "eval.yaml declares its columns with matrix:; edit it in the Advanced tab "
+            "(the forms only edit configurations[])"
+        )
+
+
+def _reject_legacy_layout_for_defaults(raw: Mapping[str, Any]) -> None:
+    """``defaults`` also works next to ``matrix:``; only the legacy layout is refused."""
+    if _is_legacy_layout(raw):
+        _reject_legacy_layout(raw)
 
 
 def load_raw_eval_yaml(project_dir: Path) -> dict[str, Any]:
@@ -677,18 +711,113 @@ def _merge_redacted_env(new_env: dict[str, str], existing_env: Mapping[str, Any]
 _EXACT_PLACEHOLDER_RE = re.compile(r"\[REDACTED:[A-Za-z0-9_]+\]")
 
 
-def _iter_strings(value: Any) -> Iterator[str]:
-    """Every string in a JSON-like value, including mapping keys."""
+# ---------------------------------------------------------------------------
+# Environment resource limits (GRO-1298)
+#
+# ``redact_value`` only masks strings, but a resource limit is a number, and a
+# declared secret can be digits ("512"). The typed environment that ``config
+# show`` exposes therefore masks a limit whose text equals a declared secret,
+# and the placeholder that comes back from a form means "keep the stored
+# number". A placeholder is never written, and a newly typed number equal to a
+# declared secret is refused.
+# ---------------------------------------------------------------------------
+
+_LIMIT_KEYS = ("memory_mb", "cpu_cores")
+
+
+def _number_texts(value: Any) -> set[str]:
+    """Texts a stored number could be typed as (``2.0`` is also ``2``)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return set()
+    texts = {str(value)}
+    if isinstance(value, float) and value.is_integer():
+        texts.add(str(int(value)))
+    return texts
+
+
+def _secret_name_for_number(value: Any, secrets: Mapping[str, str]) -> str | None:
+    texts = _number_texts(value)
+    return next((name for name, secret in secrets.items() if secret in texts), None)
+
+
+def redact_environment_limits(environment: Any, secrets: Mapping[str, str]) -> Any:
+    """Dumped environment with limit numbers equal to a declared secret masked.
+
+    The placeholder replaces the number, so a numeric secret never reaches the
+    browser; the other fields are enums and stay as they are.
+    """
+    if not secrets or not isinstance(environment, dict) or not isinstance(environment.get("resource_limits"), dict):
+        return environment
+    limits = dict(environment["resource_limits"])
+    for key in _LIMIT_KEYS:
+        name = _secret_name_for_number(limits.get(key), secrets)
+        if name is not None:
+            limits[key] = f"[REDACTED:{name}]"
+    return {**environment, "resource_limits": limits}
+
+
+def restore_environment_placeholders(environment: Any, stored: Any) -> frozenset[str]:
+    """Swap a limit placeholder a form sent back for the stored number, in place.
+
+    Only an exact ``[REDACTED:NAME]`` whose stored counterpart is a number
+    that really equals declared secret NAME is restored; any other string is
+    left for validation to refuse, so a placeholder is never written
+    literally. Returns the restored limit keys.
+    """
+    if not isinstance(environment, dict) or not isinstance(environment.get("resource_limits"), dict):
+        return frozenset()
+    stored_limits = stored.get("resource_limits") if isinstance(stored, Mapping) else None
+    if not isinstance(stored_limits, Mapping):
+        return frozenset()
+    secrets = declared_secrets()
+    restored: set[str] = set()
+    limits = environment["resource_limits"]
+    for key in _LIMIT_KEYS:
+        value = limits.get(key)
+        if not isinstance(value, str) or not _EXACT_PLACEHOLDER_RE.fullmatch(value):
+            continue
+        name = value[len("[REDACTED:"):-1]
+        if _secret_name_for_number(stored_limits.get(key), {name: secrets[name]} if name in secrets else {}) is not None:
+            limits[key] = stored_limits[key]
+            restored.add(key)
+    return frozenset(restored)
+
+
+def _reject_secret_limits(environment: EnvironmentSpec | None, restored: frozenset[str], what: str) -> None:
+    """Refuse a newly written limit whose number is a declared secret."""
+    if environment is None or environment.resource_limits is None:
+        return
+    secrets = declared_secrets()
+    for key, value in environment.resource_limits.declared().items():
+        if key not in restored and _secret_name_for_number(value, secrets) is not None:
+            raise ConfigEditError(
+                f"{what}.resource_limits.{key} matches a declared secret; use a different number"
+            )
+
+
+def _iter_strings(value: Any, seen: set[int] | None = None) -> Iterator[str]:
+    """Every string in a JSON-like value, including mapping keys.
+
+    Each list or mapping is visited once: a YAML alias can make the parsed
+    value refer to itself.
+    """
     if isinstance(value, str):
         yield value
-    elif isinstance(value, dict):
+        return
+    if not isinstance(value, (dict, list)):
+        return
+    seen = set() if seen is None else seen
+    if id(value) in seen:
+        return
+    seen.add(id(value))
+    if isinstance(value, dict):
         for key, item in value.items():
             if isinstance(key, str):
                 yield key
-            yield from _iter_strings(item)
-    elif isinstance(value, list):
+            yield from _iter_strings(item, seen)
+    else:
         for item in value:
-            yield from _iter_strings(item)
+            yield from _iter_strings(item, seen)
 
 
 def find_declared_secrets(value: Any, secrets: Mapping[str, str] | None = None) -> set[str]:
@@ -774,6 +903,8 @@ def build_project_draft(project_dir: Path) -> dict[str, Any]:
         description = ""
 
     configurations: list[dict[str, Any]] = []
+    # Typed column environments, set back after the final redaction pass (see below).
+    environments: list[Any] = []
     configuration_errors: list[dict[str, Any]] = []
     configs_raw = raw.get("configurations")
     if configs_raw is None:
@@ -793,7 +924,11 @@ def build_project_draft(project_dir: Path) -> dict[str, Any]:
                 continue
             dumped = strip_schema_version(spec.model_dump(mode="json"))
             dumped["agent"]["env"] = redact_env(dumped["agent"].get("env", {}), secrets)
+            # The slot keeps its key order; the typed value is set after redaction.
+            environment = redact_environment_limits(dumped.get("environment"), secrets)
+            dumped["environment"] = None
             configurations.append(redact_value(dumped, secrets))
+            environments.append(environment)
     else:
         warnings.append("configurations must be a list; ignoring")
 
@@ -810,10 +945,10 @@ def build_project_draft(project_dir: Path) -> dict[str, Any]:
         tasks.append(entry)
 
     if _is_legacy_layout(raw):
-        warnings.append(
-            "eval.yaml uses the legacy baseline/candidate layout; the forms cannot edit it until it is "
-            "converted to configurations[] (Advanced tab)"
-        )
+        warnings.append(FORM_LEGACY_LAYOUT_NOTE)
+    if "matrix" in raw:
+        warnings.append(FORM_MATRIX_LAYOUT_NOTE)
+    defaults_draft = _defaults_draft(raw, warnings, secrets)
 
     # Redact the whole draft once more: project fields, error ids, task
     # paths and parameter keys are strings a secret could have been pasted into.
@@ -829,9 +964,41 @@ def build_project_draft(project_dir: Path) -> dict[str, Any]:
         secrets,
     )
     # Protocol metadata is set after redaction so a declared secret that
-    # happens to equal "1.0" cannot rewrite it (round-11 review).
+    # happens to equal "1.0" cannot rewrite it (round-11 review). The typed
+    # project defaults are set here too: their enums are fixed vocabulary
+    # (a secret equal to "none" must not turn them into a placeholder the
+    # form cannot read) and their numbers were masked by their own rule.
     draft["schema_version"] = DRAFT_SCHEMA_VERSION
+    draft["defaults"] = defaults_draft
+    # Column environments follow the same rule as the defaults: typed enums
+    # stay readable, limit numbers were masked by their own rule.
+    for column, environment in zip(draft["configurations"], environments, strict=True):
+        column["environment"] = environment
     return draft
+
+
+def _defaults_draft(raw: Mapping[str, Any], warnings: list[str], secrets: Mapping[str, str]) -> dict[str, Any]:
+    """Typed ``defaults`` of the stored file for the forms (GRO-1298).
+
+    Only what ``ProjectDefaults`` parsed is exposed: enums and limit numbers
+    (a number equal to a declared secret is masked, see
+    ``redact_environment_limits``), never the raw YAML. A section that does
+    not parse is reported once as a warning without its content and shows as
+    unset.
+    """
+    section = raw.get("defaults")
+    environment: dict[str, Any] | None = None
+    if section:
+        try:
+            parsed = ProjectDefaults.model_validate(section)
+        except (ValidationError, TypeError, ValueError, RecursionError):
+            warnings.append("defaults is invalid and is ignored by the forms (fix it in the Advanced tab)")
+        else:
+            if parsed.environment is not None:
+                environment = redact_environment_limits(
+                    strip_schema_version(parsed.environment.model_dump(mode="json")), secrets
+                )
+    return {"environment": environment}
 
 
 # ---------------------------------------------------------------------------
@@ -839,15 +1006,68 @@ def build_project_draft(project_dir: Path) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _upsert_configuration_locked(project_dir: Path, payload: dict[str, Any]) -> None:
-    """Validate ``payload`` as a ConfigurationSpec and upsert it by id."""
-    try:
-        spec = ConfigurationSpec.model_validate(payload)
-    except ValidationError as exc:
-        raise ConfigEditError(format_validation_error(exc)) from exc
-    if not is_safe_id(spec.id):
-        raise ConfigEditError("configuration id must be a safe path segment")
+def _check_repetitions_limit(spec: ConfigurationSpec, prefix: str = "") -> None:
+    """Newly authored columns obey the per-column repetitions cap (GRO-1309)."""
+    if spec.repetitions > MAX_REPETITIONS:
+        raise ConfigEditError(
+            f"{prefix}repetitions must be at most {MAX_REPETITIONS} per configuration"
+        )
 
+
+_AGENT_FIELD_DEFAULTS: dict[str, Any] = {"env": {}, "required_secrets": [], "timeout_s": 300.0}
+
+
+def _omit_unwritten_defaults(entry: dict[str, Any], stored: Mapping[str, Any], spec: ConfigurationSpec) -> None:
+    """Keep a re-saved column free of defaults its stored entry never spelled out.
+
+    A hand-written column may omit ``role``, ``repetitions``, ``agent.env``,
+    ``agent.timeout_s`` and the like. The form sends the whole parsed column
+    back, so without this a save with no change would add those keys (the
+    loaded column stays the same, the file would not). Only keys that are
+    absent from the stored entry AND carry the model default are dropped; a
+    key the stored entry wrote, or a value the user changed, is written as
+    before. A stored column that keeps its agent fields at the top level (the
+    flat argv layout) is left alone: its keys cannot be compared one to one.
+    """
+    stored_agent = stored.get("agent")
+    if "agent" not in stored and is_derived(spec.harness):
+        # A hand-written component column is often just ``{id, harness}``.
+        stored_agent = {}
+    if not isinstance(stored_agent, Mapping):
+        return
+    for key, default in (("role", None), ("repetitions", 1)):
+        if key not in stored and entry.get(key) == default:
+            entry.pop(key, None)
+    derived = is_derived(spec.harness)
+    # A component column's names default to the column id and the harness id.
+    if derived and "name" not in stored and entry.get("name") == spec.id:
+        entry.pop("name", None)
+    defaults = dict(_AGENT_FIELD_DEFAULTS)
+    if derived:
+        defaults["name"] = spec.harness
+    else:
+        defaults.update({"input_mode": "stdin", "output_mode": "stdout"})
+    agent = entry["agent"]
+    for key, default in defaults.items():
+        if key not in stored_agent and agent.get(key) == default:
+            agent.pop(key, None)
+    if not agent and "agent" not in stored:
+        entry.pop("agent", None)
+
+
+def _upsert_configuration_locked(project_dir: Path, payload: dict[str, Any]) -> None:
+    """Validate ``payload`` as a ConfigurationSpec and upsert it by id.
+
+    ``payload`` is a dumped spec (the UI edits what the draft read returned),
+    so derived invocation fields equal to the derived values are expected and
+    dropped on write; a differing value is rejected by ConfigurationSpec.
+    """
+    bad_text = unencodable_text_path(payload)
+    if bad_text is not None:
+        # A declared secret value that happens to equal a schema field name
+        # must not come back in the path either.
+        shown = bad_text and not find_declared_secrets(bad_text)
+        raise ConfigEditError(f"{bad_text}: {UNENCODABLE_TEXT_MESSAGE}" if shown else UNENCODABLE_TEXT_MESSAGE)
     raw = load_raw_eval_yaml(project_dir)
     if not raw:
         raw = {"project_name": "unnamed", "configurations": []}
@@ -856,13 +1076,35 @@ def _upsert_configuration_locked(project_dir: Path, payload: dict[str, Any]) -> 
     if not isinstance(configs, list):
         configs = []
 
-    existing_env: Mapping[str, Any] = {}
+    # The stored column is looked up by the id the payload names, before the
+    # payload is validated: a limit placeholder the form sent back is restored
+    # from it first (it is not a number, so it could not validate as sent).
+    stored_item: dict[str, Any] | None = None
+    payload_id = payload.get("id")
     for item in configs:
-        if isinstance(item, dict) and item.get("id") == spec.id:
-            agent = item.get("agent")
-            if isinstance(agent, dict) and isinstance(agent.get("env"), dict):
-                existing_env = agent["env"]
+        if isinstance(item, dict) and isinstance(payload_id, str) and item.get("id") == payload_id:
+            stored_item = item
             break
+    restored_limits: frozenset[str] = frozenset()
+    if isinstance(payload.get("environment"), dict):
+        payload = {**payload, "environment": copy.deepcopy(payload["environment"])}
+        restored_limits = restore_environment_placeholders(
+            payload["environment"], stored_item.get("environment") if stored_item is not None else None
+        )
+    try:
+        spec = ConfigurationSpec.model_validate(payload)
+    except ValidationError as exc:
+        raise ConfigEditError(format_validation_error(exc)) from exc
+    if not is_safe_id(spec.id):
+        raise ConfigEditError("configuration id must be a safe path segment")
+    _check_repetitions_limit(spec)
+    _reject_secret_limits(spec.environment, restored_limits, "environment")
+
+    existing_env: Mapping[str, Any] = {}
+    if stored_item is not None:
+        agent = stored_item.get("agent")
+        if isinstance(agent, dict) and isinstance(agent.get("env"), dict):
+            existing_env = agent["env"]
     preserved = _merge_redacted_env(spec.agent.env, existing_env)
     _reject_secret_env(spec.agent.env, preserved)
     # Outside agent.env nothing is merged, so a placeholder anywhere else
@@ -874,6 +1116,49 @@ def _upsert_configuration_locked(project_dir: Path, payload: dict[str, Any]) -> 
     _reject_declared_secret_values(outside_env, "configuration")
 
     entry = strip_schema_version(spec.model_dump(mode="json"))
+    # A column without a subject keeps its YAML free of `subject: null`
+    # (the form always round-trips the key through the payload).
+    if entry.get("subject") is None:
+        entry.pop("subject", None)
+    # No-op-save fidelity (adversarial review finding 2): omit optional keys
+    # that only carry their defaults, so re-saving a column through the form
+    # without changing anything keeps the YAML free of materialized
+    # `skills_profile: {}` / `parameters: {}` / `subject.version: null`.
+    # Omitted keys parse back to the same Pydantic defaults, so this is a
+    # serialization-only change.
+    if entry.get("skills_profile") == {}:
+        entry.pop("skills_profile", None)
+    if entry.get("parameters") == {}:
+        entry.pop("parameters", None)
+    subject_entry = entry.get("subject")
+    if isinstance(subject_entry, dict) and subject_entry.get("version") is None:
+        subject_entry.pop("version", None)
+    # Component fields (GRO-1285): omit unset ones, and never write the argv
+    # derived for a non-custom harness back into eval.yaml (the loader would
+    # reject it as an authored agent.command).
+    for key in ("harness", "model"):
+        if entry.get(key) is None:
+            entry.pop(key, None)
+    if not entry.get("params"):
+        entry.pop("params", None)
+    # Column environment (GRO-1292): only a declared one is written, and only
+    # its set keys, so a column that inherits stays free of `environment:`.
+    if spec.environment is None:
+        entry.pop("environment", None)
+    else:
+        entry["environment"] = strip_schema_version(
+            spec.environment.model_dump(mode="json", exclude_none=True)
+        )
+    # Custom mount rules (GRO-1296): only a declared one is written.
+    if spec.mount is None:
+        entry.pop("mount", None)
+    else:
+        entry["mount"] = spec.mount.canonical()
+    if is_derived(spec.harness):
+        for key in ("command", "input_mode", "output_mode"):
+            entry["agent"].pop(key, None)
+    if stored_item is not None:
+        _omit_unwritten_defaults(entry, stored_item, spec)
     replaced = False
     new_configs: list[Any] = []
     for item in configs:
@@ -887,6 +1172,94 @@ def _upsert_configuration_locked(project_dir: Path, payload: dict[str, Any]) -> 
 
     raw["configurations"] = new_configs
     _write_eval_yaml(project_dir, raw)
+
+
+def with_defaults_environment(raw: Mapping[str, Any], environment: Any) -> dict[str, Any]:
+    """The document with ``defaults.environment`` set to ``environment``.
+
+    Only that key changes. ``None`` removes it; a ``defaults`` section left
+    empty by the removal goes with it, while a section that was empty (or
+    absent) before stays as it was. Shared by the save and the preview, so the
+    preview shows what the save would write.
+    """
+    document = dict(raw)
+    section = document.get("defaults")
+    if environment is None:
+        if isinstance(section, Mapping) and "environment" in section:
+            rest = {key: value for key, value in section.items() if key != "environment"}
+            if rest:
+                document["defaults"] = rest
+            else:
+                document.pop("defaults", None)
+        return document
+    base = dict(section) if isinstance(section, Mapping) else {}
+    base["environment"] = environment
+    document["defaults"] = base
+    return document
+
+
+def _ordered_like(environment: dict[str, Any], stored: Any) -> dict[str, Any]:
+    """Keys in the stored order first, so re-saving an unchanged value keeps the file's order."""
+    if not isinstance(stored, Mapping):
+        return environment
+    order = [key for key in stored if key in environment] + [key for key in environment if key not in stored]
+    ordered = {key: environment[key] for key in order}
+    limits, stored_limits = ordered.get("resource_limits"), stored.get("resource_limits")
+    if isinstance(limits, dict):
+        ordered["resource_limits"] = _ordered_like(limits, stored_limits)
+    return ordered
+
+
+def _set_defaults_environment_locked(project_dir: Path, environment: Any) -> None:
+    """Validate ``environment`` like the loader does and write it to ``defaults.environment``.
+
+    ``None`` (or an environment with no field set) removes the key. The rest
+    of eval.yaml is left as it is. A limit placeholder the form sent back is
+    restored from the stored number; a new limit equal to a declared secret is
+    refused.
+    """
+    bad_text = unencodable_text_path(environment)
+    if bad_text is not None:
+        shown = bad_text and not find_declared_secrets(bad_text)
+        raise ConfigEditError(f"{bad_text}: {UNENCODABLE_TEXT_MESSAGE}" if shown else UNENCODABLE_TEXT_MESSAGE)
+    if environment is not None and not isinstance(environment, dict):
+        raise ConfigEditError("environment must be an object or null")
+
+    stored_document = load_raw_eval_yaml(project_dir)
+    raw = stored_document or {"project_name": "unnamed", "configurations": []}
+    section = raw.get("defaults")
+    if section is not None and not isinstance(section, Mapping):
+        raise ConfigEditError("defaults must be a mapping; fix it in the Advanced tab")
+    stored = section.get("environment") if isinstance(section, Mapping) else None
+
+    spec: EnvironmentSpec | None = None
+    restored: frozenset[str] = frozenset()
+    if environment is not None:
+        environment = copy.deepcopy(environment)
+        restored = restore_environment_placeholders(environment, stored)
+        try:
+            spec = EnvironmentSpec.model_validate(environment)
+        except ValidationError as exc:
+            raise ConfigEditError(format_validation_error(exc)) from exc
+        _reject_secret_limits(spec, restored, "defaults.environment")
+        if spec.is_empty():
+            spec = None
+
+    if spec is None:
+        written = None
+    else:
+        written = _ordered_like(strip_schema_version(spec.model_dump(mode="json", exclude_none=True)), stored)
+    document = with_defaults_environment(raw, written)
+    # Nothing to change (removing what is not there): leave the file untouched.
+    try:
+        unchanged = bool(stored_document) and document == stored_document
+    except RecursionError:  # a self-referencing alias elsewhere in the file
+        unchanged = False
+    if unchanged:
+        return
+    if not stored_document and written is None:
+        return
+    _write_eval_yaml(project_dir, document)
 
 
 def _remove_configuration_locked(project_dir: Path, config_id: str) -> None:
@@ -1089,7 +1462,12 @@ def _validate_raw_config(project_dir: Path, content: str) -> None:
     and no symlinked task files or task directories among the references
     that already exist.
     """
-    if len(content.encode("utf-8")) > MAX_RAW_BYTES:
+    try:
+        encoded = content.encode("utf-8")
+    except UnicodeEncodeError:
+        # A JSON request can carry unpaired surrogates no file can hold.
+        raise ConfigEditError("eval.yaml text is not valid Unicode (unpaired surrogate)") from None
+    if len(encoded) > MAX_RAW_BYTES:
         raise ConfigEditError("eval.yaml too large (max 1 MiB)")
     if REDACTION_MARKER in content:
         raise ConfigEditError("content contains redaction placeholders; re-enter the real values or move them to required_secrets")
@@ -1100,16 +1478,41 @@ def _validate_raw_config(project_dir: Path, content: str) -> None:
     # And the parsed mapping: YAML escapes (\u0022, quoted folding) can spell
     # a secret that the raw text does not contain literally (round-16).
     _reject_declared_secret_values(raw, "eval.yaml")
+    # YAML escapes ("\ud800") can also spell an unpaired surrogate the text
+    # check above cannot see; the path names schema fields only.
+    bad_text = unencodable_text_path(raw)
+    if bad_text is not None:
+        raise ConfigEditError(f"{bad_text}: {UNENCODABLE_TEXT_MESSAGE}" if bad_text else UNENCODABLE_TEXT_MESSAGE)
 
     for key in ("project_name", "description", "output_dir"):
         if key in raw and not isinstance(raw[key], str):
             raise ConfigEditError(f"{key} must be a string")
 
-    if "configurations" in raw:
+    if "defaults" in raw:
+        defaults = raw["defaults"]
+        if not isinstance(defaults, dict):
+            raise ConfigEditError("defaults must be a mapping")
+        try:
+            ProjectDefaults.model_validate(defaults)
+        except ValidationError as exc:
+            raise ConfigEditError(f"defaults: {format_validation_error(exc)}") from exc
+
+    if "matrix" in raw:
+        # The same checks and expansion the loader runs; a broken matrix
+        # (or one mixed with configurations / the legacy layout) is not saved.
+        try:
+            matrix_specs(raw)
+        except ConfigError as exc:
+            raise ConfigEditError(str(exc)) from exc
+    elif "configurations" in raw:
         configs = raw["configurations"]
         if not isinstance(configs, list):
             raise ConfigEditError("configurations must be a list")
         for index, item in enumerate(configs):
+            try:
+                reject_authored_invocation(item)
+            except ConfigError as exc:
+                raise ConfigEditError(f"configurations[{index}]: {exc}") from exc
             try:
                 spec = ConfigurationSpec.model_validate(item)
             except ValidationError as exc:
@@ -1118,6 +1521,7 @@ def _validate_raw_config(project_dir: Path, content: str) -> None:
                 raise ConfigEditError(f"configurations[{index}]: invalid entry") from exc
             if not is_safe_id(spec.id):
                 raise ConfigEditError(f"configurations[{index}]: id must be a safe path segment")
+            _check_repetitions_limit(spec, f"configurations[{index}]: ")
             _reject_secret_env(spec.agent.env)
     else:
         # The loader still accepts the legacy baseline/candidate layout, so
@@ -1316,6 +1720,16 @@ def upsert_configuration(project_dir: Path, payload: dict[str, Any], *, member: 
         _audited(
             project_dir, member, "set-configuration", str(payload.get("id", "")), [EVAL_YAML],
             lambda: _upsert_configuration_locked(project_dir, payload),
+        )
+
+
+def set_defaults_environment(project_dir: Path, environment: Any, *, member: str | None = None) -> None:
+    """Set (or, with ``None``, remove) ``defaults.environment`` (locked, audited)."""
+    with project_lock(project_dir):
+        _reject_legacy_layout_for_defaults(load_raw_eval_yaml(project_dir))
+        _audited(
+            project_dir, member, "set-defaults-environment", "defaults.environment", [EVAL_YAML],
+            lambda: _set_defaults_environment_locked(project_dir, environment),
         )
 
 

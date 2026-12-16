@@ -36,10 +36,10 @@ delta = candidate_pass_rate - baseline_pass_rate
 | `regressed` | 至少一个 task 回退，且没有 task 改进。 |
 | `mixed` | 部分 task 改进，部分 task 回退。 |
 | `inconclusive` | 所有 task 均未变化，或不满足比较条件。 |
-| `not_comparable` | 某个 cell 的 snapshot gate 不是 `pass`，或 baseline 与 candidate 的 task 集不同。 |
+| `not_comparable` | 某个 cell 的 snapshot gate 报告起点 mismatch（或 `fail`）、两列的隔离说明不一致、不止一个配置维度不同且没有全部列在 `evaluation.tested_dimensions` 里，或 baseline 与 candidate 的 task 集不同。 |
 | `needs_human_review` | evaluation contract 要求非 validator 的 evaluator。 |
 
-snapshot 告警优先于取消 run 的结论。除此之外，取消的 run 为 `inconclusive`，仅汇总已完成的 cell。增加重复次数不能修复缺失的角色、阈值、contract 或 snapshot mismatch；重新运行前应检查已记录的原因。
+snapshot mismatch 或两列隔离说明不一致优先于取消 run 的结论。除此之外，取消的 run 为 `inconclusive`，仅汇总已完成的 cell。增加重复次数不能修复缺失的角色、阈值、contract 或 snapshot mismatch；重新运行前应检查已记录的原因。
 
 ## 阅读 DecisionReport
 
@@ -77,18 +77,50 @@ snapshot 告警优先于取消 run 的结论。除此之外，取消的 run 为 
 
 `comparison.tasks` 中还包含 cell、evaluation、evidence、artifact 和 trace 引用。引用是已记录证据的标识符，不是任意文件系统路径。门禁阻止比较时，`comparison` 可以为 `null`。
 
+## 哪些维度不同
+
+除了每个 cell 的起点检查，decision 还会在 `decision.comparability` 里记录 baseline 与 candidate 两列之间有几个配置维度不同：
+
+```json
+"comparability": {
+  "status": "comparable",
+  "differing_dimensions": ["subject"],
+  "tested_dimensions": null
+}
+```
+
+维度有 `harness`、`model`、`params`、`subject`（挂载的 skill 内容）和 `environment`。两列 harness 不同时，`model` 与 `params` 折叠成一个 `agent` 维度。目前所有带 `agent.command` 的列都按 custom harness 处理：`harness` 摘要覆盖整个 `agent` 段（command、env、超时、输入输出模式）和 `parameters`，`model` 与 `params` 不单独计算。名称、role 和 `repetitions` 永远不是维度。
+
+| 不同的维度 | 影响 |
+|---|---|
+| 没有 | 照常给出结论，并带 caveat `no configuration dimension differs; differences reflect run-to-run variance`（A/A 运行）。 |
+| 一个 | 照常给出结论。 |
+| 多于一个 | `not_comparable`，并列出全部不同的维度；除非它们全部列在 `evaluation.tested_dimensions` 里，此时照常给出结论，并用 caveat 说明这是有意的多维度比较。 |
+
+在 `eval.yaml` 中声明有意的多维度比较：
+
+```yaml
+evaluation:
+  tested_dimensions: [agent, subject]
+```
+
+可用的名字是 `harness`、`model`、`params`、`agent`、`subject` 和 `environment`。声明了但实际没有不同的维度只会多一条 caveat。在这个功能之前记录的 run（`same_start_snapshot.dimension_digests` 缺失）状态为 `legacy`：沿用原来的结论，并带 caveat `run predates per-dimension comparability; only same-start checks applied`。结果只由 `run.json` 推导，所以对 run 重新投票不会改变它。非预期的沙箱降级不算维度差异，仍由上面的隔离规则处理。结论卡片和盲评揭示页会显示不同的维度，`not_comparable` 的 run 还会解释为什么不能下结论。
+
 ## Caveat 与置信度
 
 `caveats` 是字符串列表，应结合每个 cell 的 `snapshot_gate_result` 阅读。caveat 不会计算数字置信分，也不会从 `high` 起点逐级降低置信度。当前自动报告始终使用 `low`。
 
 | 记录的条件 | 影响 |
 |---|---|
-| Snapshot gate 告警或 mismatch | `not_comparable`；检查 cell 的 mismatch 字段与 caveat。 |
+| Snapshot gate mismatch | `not_comparable`；检查 cell 的 mismatch 字段与 caveat。 |
+| 不止一个维度不同，且没有全部列在 `evaluation.tested_dimensions` 里 | `not_comparable`；一次只改一个维度，或声明 `evaluation.tested_dimensions`。 |
+| Snapshot gate 只有说明性 caveat 的告警（系统沙箱或远端沙箱说明、清理失败） | 正常给出结论；caveat 保留在 decision 中，confidence 仍为 `low`。若两列的隔离说明不同（例如只有一列从 `os_policy` 降级为 `logical`），则为 `not_comparable`；清理失败等运行后说明不会阻断。 |
 | 缺少角色或已持久化的 comparison contract | `inconclusive`；显式配置角色，并使用完整 contract 重新运行。 |
 | `decision_threshold_not_set` | `inconclusive`；请求自动 winner 判断前先设置阈值。 |
 | `min_repetitions_not_met:<task>` | `inconclusive`；满足该 task 两侧的重复次数要求。 |
 | `machine_evidence_missing:<task>` | `inconclusive`；检查 validator/evidence 记录。 |
 | 任一侧少于三个样本 | 记录 low-sample caveat；满足 `min_repetitions` 时仍可比较。 |
+| `budget_exceeded: N/M cells not executed` | `inconclusive`；run 因 `evaluation.budget.budget_usd` 而停止。另一条 caveat 列出未执行的 cell id（最多 20 个，多出的写“and K more”）。`budget_cost_unknown` caveat 说明有几个已执行 cell 成本未知，预算检查可能偏低。 |
 | `execution_failure_counted:<task>` | 错误或超时已计入分母；检查对应产物。 |
 | Configuration drift 或 run 级混合隔离 | 作为上下文保留；直接比较前检查实际 cell gate。 |
 

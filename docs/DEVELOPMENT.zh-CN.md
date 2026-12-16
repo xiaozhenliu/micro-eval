@@ -6,7 +6,7 @@ authoritative: docs/DEVELOPMENT.md
 doc_type: guide
 status: active
 created_at: 2026-09-27T15:56+08:00
-updated_at: 2026-09-27T15:56+08:00
+updated_at: 2026-09-29T13:01+08:00
 owner: micro-eval maintainers
 ---
 
@@ -18,9 +18,10 @@ owner: micro-eval maintainers
 本文是工程入口。正式工程规范以 `docs/engineering/` 为准。
 
 **内部设计文档**（开发者参考）：
-- `docs/superpowers/specs/2026-06-02-unicorn-design.md` — 长期架构
-- `docs/superpowers/specs/2026-06-02-unicorn-design.md` §9–§10 — 当前实现范围（历史 MVP Profile 已归档至 `docs/_archive/2026-06-02-mvp-profile.md`）
-- `docs/superpowers/specs/2026-06-02-test-architecture.md` — 测试架构
+- `micro-eval-prd.md` — 产品需求与批准边界（仅开发工作区）；技术契约见下列规格
+- `docs/superpowers/specs/architecture.md` — 长期架构
+- `docs/superpowers/specs/architecture.md` §9–§10 — 历史 MVP 投影与实现背景；已发布能力查 CHANGELOG / 发布证据（历史 MVP Profile 已归档至 `docs/_archive/2026-06-02-mvp-profile.md`）
+- `docs/superpowers/specs/testing.md` — 测试架构
 
 **用户文档站点**（`site/`）：
 - 组织方式：Get Started → Using micro-eval → Advanced → Reference

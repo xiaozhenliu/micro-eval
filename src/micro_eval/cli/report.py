@@ -9,8 +9,10 @@ from typing import Any
 import typer
 from jinja2 import Environment, select_autoescape
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
+from micro_eval.engine.adapter import Redactor
 from micro_eval.models.run import RunRecord
 from micro_eval.store.run_store import RunStore
 
@@ -49,6 +51,13 @@ th { background: #f5f5f5; }
 <h2>Caveats</h2>
 <ul>{% for caveat in caveats %}<li>{{ caveat }}</li>{% endfor %}</ul>
 {% endif %}
+{% if judge_skipped %}
+<h2>LLM judge skipped</h2>
+<table>
+<tr><th>Task</th><th>Configuration</th><th>Status</th><th>Reason</th></tr>
+{% for row in judge_skipped %}<tr><td>{{ row.task }}</td><td>{{ row.configuration }}</td><td>{{ row.status }}</td><td>{{ row.summary }}</td></tr>{% endfor %}
+</table>
+{% endif %}
 {% if stats %}
 <h2>Basic Honest Stats</h2>
 <table>
@@ -57,6 +66,8 @@ th { background: #f5f5f5; }
 <tr><td>{{ s.configuration }}</td><td>{{ s.pass_rate }}</td><td>{{ s.pass_at_k }}</td><td>{{ s.mean_latency }}</td><td>{{ s.median_latency }}</td><td>{{ s.cost }}</td></tr>
 {% endfor %}
 </table>
+{% if run_cost %}<p>Run total cost: {{ run_cost }}</p>{% endif %}
+{% if nominal_cost_note %}<p>{{ nominal_cost_note }}</p>{% endif %}
 {% endif %}
 <h2>Results</h2>
 <table>
@@ -134,7 +145,11 @@ def _normalize_run_data(raw: dict[str, Any], run_file: Path | None = None) -> di
     # parsing + field defaults absorb the legacy shape), so no separate legacy
     # model is needed.
     record = RunRecord.model_validate(raw)
-    if run_file is not None:
+    if run_file is not None and record.decision is None:
+        # run.json embeds the committed decision; the sibling decision.json is
+        # a rebuildable projection that only serves old runs without one (a
+        # stale sibling must never override a freshly committed decision,
+        # GRO-1065 plan 3.12.5).
         decision_path = run_file.parent / "decision.json"
         if decision_path.exists():
             from micro_eval.models.decision import DecisionReport
@@ -178,6 +193,12 @@ def _print_text_report(data: dict[str, Any]) -> None:
     caveats = decision.get("caveats", []) if decision else []
     for caveat in caveats:
         console.print(f"[yellow]Caveat:[/yellow] {caveat}")
+    for row in _judge_skipped_rows(data):
+        console.print(
+            f"[yellow]Judge skipped:[/yellow] {escape(row['task'])} / {escape(row['configuration'])}: "
+            f"{escape(row['summary'])}",
+            soft_wrap=True,
+        )
     aggregation = decision.get("aggregation", {}) if decision else {}
     if aggregation:
         stats = Table(title="Basic Honest Stats")
@@ -197,6 +218,11 @@ def _print_text_report(data: dict[str, Any]) -> None:
                 _format_cost(row),
             )
         console.print(stats)
+        run_cost = _run_cost_line(aggregation)
+        if run_cost is not None:
+            console.print(f"Run total cost: {escape(run_cost)}", soft_wrap=True)
+        if _has_nominal_cost(aggregation):
+            console.print(escape(NOMINAL_COST_NOTE), soft_wrap=True)
 
 
 def _template_context(data: dict[str, Any]) -> dict[str, Any]:
@@ -207,7 +233,10 @@ def _template_context(data: dict[str, Any]) -> dict[str, Any]:
         "comparison": _comparison_context(decision.get("comparison")),
         "caveats": decision.get("caveats", []),
         "stats": _stats_rows(decision.get("aggregation", {})),
+        "run_cost": _run_cost_line(decision.get("aggregation", {})),
+        "nominal_cost_note": NOMINAL_COST_NOTE if _has_nominal_cost(decision.get("aggregation", {})) else None,
         "results": _result_rows(data),
+        "judge_skipped": _judge_skipped_rows(data),
         "artifacts": data.get("artifacts", []),
     }
 
@@ -232,6 +261,33 @@ def _comparison_context(comparison: Any) -> dict[str, Any] | None:
             if isinstance(row, dict)
         ],
     }
+
+
+def _judge_skipped_rows(data: dict[str, Any]) -> list[dict[str, str]]:
+    """Skipped LLM judge evidence per result: status and reason, redacted again at display time."""
+    evidence_by_id = {
+        item.get("evidence_id"): item
+        for item in data.get("evidence") or []
+        if isinstance(item, dict)
+    }
+    redactor = Redactor.from_env()
+    rows: list[dict[str, str]] = []
+    for result in data.get("results") or []:
+        for ref in result.get("evidence_refs") or []:
+            item = evidence_by_id.get(ref)
+            if not item or item.get("kind") != "judge_rationale" or item.get("status") != "skipped":
+                continue
+            rows.append(
+                {
+                    "task": redactor.redact(str(result.get("task_id", ""))),
+                    "configuration": redactor.redact(
+                        str(result.get("configuration_id") or result.get("agent_name", ""))
+                    ),
+                    "status": "skipped",
+                    "summary": redactor.redact(str(item.get("summary", ""))),
+                }
+            )
+    return rows
 
 
 def _result_rows(data: dict[str, Any]) -> list[dict[str, str]]:
@@ -272,15 +328,46 @@ def _format_pass_at_k(value: Any) -> str:
     return ", ".join(f"@{k}={v * 100:.0f}%" for k, v in items)
 
 
+NOMINAL_COST_NOTE = (
+    "Claude Code self-reported cost may be a nominal value under a subscription, not a bill."
+)
+
+
+def _format_cost_metric(cost: dict[str, Any]) -> str:
+    """One cost total; a partial sum is a lower bound and says so."""
+    amount = cost.get("amount")
+    source = cost.get("source", "unknown")
+    if amount is None:
+        return f"unavailable ({source})"
+    covered, total = cost.get("covered_cells"), cost.get("total_cells")
+    if isinstance(covered, int) and isinstance(total, int) and covered < total:
+        return f"at least ${float(amount):.4f} ({covered}/{total} cells, {source})"
+    return f"${float(amount):.4f} ({source})"
+
+
 def _format_cost(row: dict[str, Any]) -> str:
     cost = row.get("total_cost")
     if isinstance(cost, dict):
-        amount = cost.get("amount")
-        source = cost.get("source", "unknown")
-        return f"unavailable ({source})" if amount is None else f"${float(amount):.4f} ({source})"
+        return _format_cost_metric(cost)
     if row.get("cost_usd") is not None:
         return f"${float(row['cost_usd']):.4f}"
     return "-"
+
+
+def _run_cost_line(aggregation: Any) -> str | None:
+    """Run-level total line, or None when the run recorded no total."""
+    total = aggregation.get("total_cost") if isinstance(aggregation, dict) else None
+    return _format_cost_metric(total) if isinstance(total, dict) else None
+
+
+def _has_nominal_cost(aggregation: Any) -> bool:
+    """True when any displayed cost was self-reported by Claude Code."""
+    return any(
+        isinstance(row.get("total_cost"), dict)
+        and row["total_cost"].get("reporter") == "claude-code"
+        and row["total_cost"].get("amount") is not None
+        for _, row in _aggregation_items(aggregation)
+    )
 
 
 def _aggregation_items(aggregation: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:

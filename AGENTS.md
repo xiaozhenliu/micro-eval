@@ -9,6 +9,8 @@ branch-sensitive rule, determine the actual current branch with
 - Always reply to the user in Simplified Chinese.
 - In Simplified Chinese responses and documentation, keep `ticket` in English; do not translate it as “票”.
 - Do not use TDD. Implement from specification and user path first, then verify.
+- Do not send documentation-only changes to Codex for review. Codex review applies only to changes that touch implementation code.
+- Run independent Codex review only through `scripts/codex-review.sh`; its contract and prompt template are in `docs/agents/review.md`.
 
 ## Branch model
 
@@ -44,6 +46,17 @@ branch-sensitive rule, determine the actual current branch with
 - Publish only as a separate action with explicit authorization and the exact verified SHA: `scripts/release-to-main.sh publish --expected-sha <SHA> dev main`.
 - A public remote must never contain `dev`; never push `dev`, `--all`, or `--mirror`. An optional tag must be the annotated `vX.Y.Z` tag for the same verified SHA and be pushed atomically with `main`.
 - Never bypass candidate-tree, generated-file, sensitive-path, wheel/sdist, or verified-receipt gates.
+
+## Documentation routing
+
+- Before changing product requirements or technical contracts, read
+  `docs/README.md` for source ownership and `docs/documentation-standard.md`
+  for the update workflow. In a development checkout, the root PRD is the
+  product entry point; technical specs constrain implementation separately.
+- Keep requirement approval, implementation status and released behavior
+  distinct. Linear owns live execution status; release evidence establishes
+  delivery. Agent instruction files route to these sources rather than
+  duplicating their requirements, schema or roadmap.
 
 ## Work tracking
 

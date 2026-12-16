@@ -50,13 +50,15 @@ The existing `micro-eval ui` local mode is completely unchanged.
 
 | Page | Description |
 |---|---|
-| `/` | Server dashboard — workspace grid and queue status (server mode home) |
+| `/` | Quick compare form — pick a skill (or "none") for sides A and B, write one prompt, optionally run 3 times, press Run (server mode home; see [Quick Compare](/guide/quick-compare)) |
 | `/workspaces` | All workspaces (active and archived) |
 | `/workspaces/new` | Create workspace form (from a template or blank) |
 | `/workspace/[id]` | Workspace detail and run list |
+| `/workspace/[id]/jobs/[jobId]` | Job progress page; quick compare jobs (`?then=compare`) redirect to the blind comparison when done |
 | `/workspace/[id]/run/[runId]` | Run detail, scoped to the workspace |
+| `/workspace/[id]/run/[runId]/compare` | Blind side-by-side voting for a finished two-column run; identities are hidden until every pair is voted |
 | `/workspace/[id]/run/[runId]/review` | Review page, scoped to the workspace |
-| `/workspace/[id]/config` | View and edit the workspace `eval.yaml` |
+| `/workspace/[id]/config` | View and edit the workspace `eval.yaml` (`?tab=configurations|tasks|advanced`) |
 | `/templates` | Template browser (shared read-only library) |
 | `/templates/[id]` | Template detail |
 | `/queue` | Queue dashboard — running, queued, and recently finished jobs |
@@ -112,6 +114,8 @@ A verdict badge at the top of the page shows the computed decision status:
 
 Comparative runs show the candidate relative to the baseline, the configured task-level threshold, and one row per task with rates, delta, direction, samples, and caveats.
 
+Below the badge, **Differing dimensions** lists which configuration dimensions (harness, model, parameters, subject, environment) differ between the two columns. A `not_comparable` run explains why: more than one dimension differs and not all are declared in `evaluation.tested_dimensions`. Runs recorded before per-dimension comparability show a note saying only the same-start checks applied. The blind comparison page shows the same panel, but only after the last vote reveals the columns.
+
 The badge displays the persisted **confidence level**. Current automatic decisions always use `low`; the UI does not infer confidence from score variance or repetitions.
 
 #### Caveats Panel
@@ -145,6 +149,9 @@ Add a score and comment for any cell directly from the UI. Fields:
 |---|---|---|
 | Score | Number 0–1 | Appended to the cell's evidence list |
 | Comment | Free text | Stored verbatim in `evaluation.json` |
+| Failure tags | Comma-separated identifiers | Optional, at most 10, `a-z 0-9 _ -`, up to 40 characters each. Suggestions come from tags already used in this project. Rendered as plain text everywhere |
+
+The run page's comparison table then shows, under each column header, how many reviewed cells carry each tag (only the last human review of a cell counts). The blind comparison page has one tag input per side (left/right), stored on the matching cell's human record. Counts are display only and never change the decision.
 
 Submitting triggers a server-side decision recomputation. The verdict badge updates on the next page load.
 
@@ -172,14 +179,14 @@ The same task × configuration grid rendered as a heatmap, with pass/fail colori
 
 #### Cost Panel
 
-Per-configuration cost metrics aggregated from Langfuse trace data (when available):
+Per-configuration cost, taken from the highest-priority source each cell has: the harness's own report (`claude-code` columns), then Langfuse trace data, otherwise "Cost data unavailable". A run total row appears when the run has more than one configuration.
 
-- Total token spend (prompt + completion)
-- Average cost per task
-- Cost distribution chart across repetitions
+When only some cells have a cost, the total reads "at least $X (x/y cells)" instead of a plain amount, so a partial sum is never shown as complete. An amount reported by Claude Code carries a "Nominal value" label: under a subscription it may not be a bill. The blind compare page shows the same label beside each side's cost. The LLM judge's cost is not included.
+
+A run that stopped on its cost budget shows "Stopped: budget reached" with the cap, the number of cells not executed, and their ids on the run page. The matrix marks task × configuration cells that never ran as "stopped: budget".
 
 ::: tip Langfuse is optional
-If `LANGFUSE_SECRET_KEY` is not set, the cost panel shows a "No trace data" placeholder. The rest of the review page remains fully functional.
+`claude-code` columns need no Langfuse. For other columns, if `LANGFUSE_SECRET_KEY` is not set, the cost shows as unavailable. The rest of the review page remains fully functional.
 :::
 
 #### Trace Panel
@@ -202,7 +209,7 @@ Below the heatmap, a stats bar shows run-level aggregates:
 |---|---|
 | `pass@k` | Pass rate across k repetitions per task-configuration pair |
 | Median latency | Median wall-clock time per task execution |
-| Total cost | Sum of Langfuse-reported token cost across all cells |
+| Total cost | Sum of the known cell costs, with coverage (cells with a cost / all cells) |
 
 ---
 

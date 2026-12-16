@@ -4,14 +4,16 @@
 
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
-[![Version: 0.5.1](https://img.shields.io/badge/version-0.5.1-6f42c1)](VERSION)
+[![Version: 0.6.0](https://img.shields.io/badge/version-0.6.0-6f42c1)](VERSION)
 [![Local-first](https://img.shields.io/badge/evaluation-local--first-2ea44f)](docs/engineering/security-guidelines.md)
 
-Current version: `0.5.1`
+Current version: `0.6.0`
 
 **A local-first Agent / Skill evaluation assistant for small AI teams that need evidence, not vibes.**
 
 `micro-eval` turns “the candidate feels better” into a reproducible comparison: the same tasks, the same starting point, the same evidence chain, and a guarded decision about where a baseline or candidate is stronger, weaker, inconclusive, or not comparable.
+
+Version **0.6.0** builds each comparison column from its parts (harness, model, subject, parameters, environment) in the browser form or in `eval.yaml`. Decisions name the one dimension that differs between two columns and refuse to conclude when more than one differs unless declared. Claude Code, Codex and custom programs can each mount a skill, prompt or instructions file per column; Claude Code cost is reported with its coverage and a budget stops scheduling; reviewers can tag failures, and cross-run drift names the changed dimension. Older projects still open, run and save unchanged.
 
 Version **0.5.1** fixes Linux Bubblewrap startup for uv-managed Python virtual environments while preserving the existing write and network restrictions.
 
@@ -80,7 +82,7 @@ micro-eval ui --port 3000
 
 In the Web UI, follow: Run List → Decision Summary → Result Matrix → Cell Evidence → Review Page → Artifact / Trace Viewer → Human Evaluation → Decision/Caveats.
 
-For the shared Team Server workflow, run `uv run micro-eval serve` from the source checkout. Choose a starter template, create a workspace, configure agents and tasks in the browser, then preview and enqueue a run. `serve` opens the browser in an interactive terminal; use `--no-open` to suppress it. Team Server has no authentication and is intended only for trusted internal networks.
+For the shared Team Server workflow, run `uv run micro-eval serve --data-root /path/to/shared-eval-data --host 0.0.0.0` from the source checkout — `--data-root` sets where projects and results are stored (when it lies inside your home directory, both comparison columns also load the same user-level `~/.claude/CLAUDE.md`; see the [Quick Compare guide](https://xiaozhenliu.github.io/micro-eval/guide/quick-compare)), and bind `0.0.0.0` so team members can reach the server (use `--host 127.0.0.1` for a personal, loopback-only server; there is no authentication, so expose shared interfaces on a trusted intranet only). The home page is that quick compare form: pick a skill (or "none") for each side, write one prompt, press Run, and vote on the two outputs before identities are revealed. For anything more involved, choose a starter template, create a workspace, configure agents and tasks in the browser, then preview and enqueue a run — or continue editing a quick compare project via "Edit as full project". `serve` opens the browser in an interactive terminal; use `--no-open` to suppress it. Team Server has no authentication and is intended only for trusted internal networks.
 
 ### Ready-to-run example
 
@@ -324,7 +326,7 @@ title: micro-eval README
 doc_type: tutorial
 status: active
 created_at: 2026-05-31T01:43+08:00
-updated_at: 2026-09-28T18:53+08:00
+updated_at: 2026-12-16T12:00+08:00
 owner: micro-eval maintainers
 source_of_truth: false
 tags:

@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { FailureTagsSchema } from "@/lib/failure-tags";
 import { getRun, getProjectRoot } from "@/lib/api";
 import { isServerMode } from "@/lib/server-mode";
 
@@ -10,6 +11,7 @@ const HumanEvaluationRequestSchema = z.object({
   scores: z.record(z.string(), z.number()).default({}),
   comment: z.string().max(5000).default(""),
   evaluator: z.string().min(1).max(120).default("human"),
+  failure_tags: FailureTagsSchema,
 });
 
 interface RouteContext {

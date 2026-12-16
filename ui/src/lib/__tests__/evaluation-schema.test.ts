@@ -46,3 +46,46 @@ describe("EvaluationResult: pass_fail requires evidence_refs (#6)", () => {
     expect(result.success).toBe(true);
   });
 });
+
+describe("EvaluationResult: relaxed evaluator_meta (R1)", () => {
+  it("accepts one level of nested scalar dicts (pairwise_vote, R27)", () => {
+    const result = EvaluationResultSchema.safeParse({
+      ...base,
+      evaluator_type: "human",
+      pass_fail: "pass",
+      evidence_refs: ["c1::evidence::human"],
+      evaluator_meta: {
+        pairwise_vote: {
+          schema_version: "1.0",
+          pair_id: "pair-0123456789abcdef",
+          winner_configuration_id: "a",
+          same: false,
+          left_configuration_id: "a",
+          right_configuration_id: "b",
+          winner_slot: "left",
+          slot: "right",
+        },
+      },
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it("still accepts flat scalar meta and keeps it unchanged", () => {
+    const result = EvaluationResultSchema.safeParse({
+      ...base,
+      evaluator_meta: { model: "gpt-4o-mini", temperature: 0.0 },
+    });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.evaluator_meta).toEqual({ model: "gpt-4o-mini", temperature: 0 });
+    }
+  });
+
+  it("rejects two levels of nesting", () => {
+    const result = EvaluationResultSchema.safeParse({
+      ...base,
+      evaluator_meta: { a: { b: { c: 1 } } },
+    });
+    expect(result.success).toBe(false);
+  });
+});

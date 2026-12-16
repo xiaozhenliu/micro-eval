@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import stat
 import tempfile
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from micro_eval.engine.command import resolve_command_argv
+from micro_eval.harness.output import extract_claude_output, read_claude_cost
 from micro_eval.engine.process_runner import read_limited, run_process
 from micro_eval.engine.providers.base import ExecutionRequest
 from micro_eval.models.configuration import AgentSpec, InputMode, OutputMode
@@ -42,13 +44,49 @@ class Redactor:
         values = {key: value for key, value in source.items() if key.startswith(cls.SECRET_ENV_PREFIX)}
         return cls(values)
 
+    def register(self, name: str, value: str) -> None:
+        """Add one secret value without ever dropping an existing one.
+
+        When ``name`` already maps to a different value (for example a host
+        secret and an ``agent.env`` entry with the same name), the new value
+        is kept under the internal key ``name#N`` so both values stay in the
+        redaction table. Placeholders never show the ``#N`` suffix (see
+        ``_placeholder``), so a secret value cannot reappear through it.
+        """
+        if not value:
+            return
+        existing = self.values.get(name)
+        if existing is None or existing == value:
+            self.values[name] = value
+            return
+        if value in self.values.values():
+            return
+        suffix = 2
+        while f"{name}#{suffix}" in self.values:
+            suffix += 1
+        self.values[f"{name}#{suffix}"] = value
+
+    @staticmethod
+    def _placeholder(key: str) -> str:
+        # Environment variable names cannot contain "#", so splitting on it
+        # only strips the internal collision suffix added by ``register``.
+        return f"[REDACTED:{key.split('#', 1)[0]}]"
+
     def redact(self, text: str) -> str:
         for name, value in self.values.items():
             if text == value:
-                return f"[REDACTED:{name}]"
+                return self._placeholder(name)
         redacted = text
         for name, value in sorted(self.values.items(), key=lambda item: -len(item[1])):
-            redacted = redacted.replace(value, f"[REDACTED:{name}]")
+            redacted = redacted.replace(value, self._placeholder(name))
+            # A secret with a quote, backslash or control character appears
+            # JSON-escaped inside structured agent output (claude-code JSON).
+            # ensure_ascii=True (the json.dumps default) also turns non-ASCII
+            # characters into \uXXXX, so both forms are masked.
+            for ensure_ascii in (False, True):
+                escaped = json.dumps(value, ensure_ascii=ensure_ascii)[1:-1]
+                if escaped != value:
+                    redacted = redacted.replace(escaped, self._placeholder(name))
         return redacted
 
     def redact_bounded(self, text: str, *, truncated: bool, cap_bytes: int) -> str:
@@ -74,6 +112,12 @@ class AgentAdapter:
     inherited_env_keys = {
         "PATH",
         "HOME",
+        # POSIX identity: CLIs that read host credentials need it — Claude
+        # Code's macOS Keychain lookup fails its login check without the
+        # user name even when PATH and HOME are inherited (found during the
+        # I9.1 real run: every quick compare cell answered "Login expired").
+        "USER",
+        "LOGNAME",
         "TMPDIR",
         "TEMP",
         "TMP",
@@ -82,10 +126,19 @@ class AgentAdapter:
         "SYSTEMROOT",
     }
 
-    def __init__(self, *, output_cap_bytes: int = 10 * 1024 * 1024):
+    def __init__(
+        self,
+        *,
+        output_cap_bytes: int = 10 * 1024 * 1024,
+        artifact_cap_bytes: int = 50 * 1024 * 1024,
+    ):
         if output_cap_bytes < 0:
             raise ValueError("output_cap_bytes cannot be negative")
+        if artifact_cap_bytes < 0:
+            raise ValueError("artifact_cap_bytes cannot be negative")
         self.output_cap_bytes = output_cap_bytes
+        # Upper bound on the structured output read for the self-reported cost.
+        self.artifact_cap_bytes = artifact_cap_bytes
 
     async def invoke(
         self,
@@ -96,8 +149,13 @@ class AgentAdapter:
         output_dir: Path,
         trace_id: str = "",
         execution_context: ExecutionContext | None = None,
+        result_format: str = "text",
     ) -> tuple[AdapterResult, Redactor]:
-        """Execute through the workspace owner and normalize bounded output."""
+        """Execute through the workspace owner and normalize bounded output.
+
+        ``result_format`` is the harness-declared stdout protocol:
+        ``claude_json`` reads the cell output from the ``result`` field.
+        """
         output_dir.mkdir(parents=True, exist_ok=True)
         with ExitStack() as temporary:
             receive_dir = Path(temporary.enter_context(tempfile.TemporaryDirectory(
@@ -114,6 +172,7 @@ class AgentAdapter:
                 agent=agent, input_payload=input_payload, cwd=cwd,
                 output_dir=output_dir, trace_id=trace_id, execution_context=execution_context,
                 execution_output=execution_output, receive_dir=receive_dir,
+                result_format=result_format,
             )
 
     async def _invoke_prepared(
@@ -127,6 +186,7 @@ class AgentAdapter:
         execution_context: ExecutionContext | None,
         execution_output: Path,
         receive_dir: Path,
+        result_format: str = "text",
     ) -> tuple[AdapterResult, Redactor]:
         input_file = execution_output / "input.txt"
         output_file = execution_output / "output.txt"
@@ -142,10 +202,22 @@ class AgentAdapter:
             agent, execution_output, output_file, trace_id,
             remote=execution_context is not None and execution_context.is_remote,
         )
+        # Isolated codex homes (GRO-1295) replace the inherited HOME and any
+        # CODEX_HOME; the paths are also redacted from captured output.
+        for name, value in (getattr(execution_context, "agent_env", None) or {}).items():
+            env[name] = value
+        homes = getattr(execution_context, "isolated_homes", None)
+        if homes is not None:
+            for name, value in homes.redaction_values():
+                redactor.register(name, value)
         argv = self._build_argv(
             agent, execution_output, output_file, input_file,
             python_executable=(
                 execution_context.python_executable if execution_context is not None else None
+            ),
+            # Staged prompt subject path, substituted only here at execution.
+            subject_file=(
+                getattr(getattr(execution_context, "handle", None), "metadata", {}).get("subject_file")
             ),
         )
         request = ExecutionRequest(
@@ -163,6 +235,11 @@ class AgentAdapter:
                 if execution_context is not None
                 else await run_process(request)
             )
+            if homes is not None:
+                # The agent may have refreshed its login copy: register the
+                # current token values before anything is redacted/persisted.
+                for name, value in homes.refresh_redaction_values():
+                    redactor.register(name, value)
             collected_truncated = False
             selection_dir = execution_output
             if execution_context is not None:
@@ -180,6 +257,20 @@ class AgentAdapter:
                 agent, selection_dir, selection_dir / "output.txt", stdout, redactor,
                 collected_truncated=collected_truncated,
             )
+            structured_output = None
+            reported_cost_usd = None
+            cost_warning = None
+            if result_format == "claude_json" and not command.timed_out and not command.stdout_truncated:
+                # A cell killed by a signal (negative exit code) has no trusted
+                # cost, even if it flushed a complete JSON object first.
+                if command.exit_code >= 0:
+                    cost = read_claude_cost(command.stdout, cap_bytes=self.artifact_cap_bytes)
+                    reported_cost_usd, cost_warning = cost.amount_usd, cost.warning
+                claude = extract_claude_output(
+                    command.stdout, redactor, cap_bytes=self.output_cap_bytes
+                )
+                if claude is not None:
+                    output, structured_output = claude.result, claude.raw_json
             transfer_warnings = getattr(execution_context, "output_warnings", ())
             if not output and agent.output_mode != OutputMode.stdout and transfer_warnings:
                 output = redactor.redact_bounded(
@@ -211,6 +302,9 @@ class AgentAdapter:
                     stderr_truncated=command.stderr_truncated,
                     output_truncated=output_truncated or collected_truncated,
                     trace_id=trace_id,
+                    structured_output=structured_output,
+                    reported_cost_usd=reported_cost_usd,
+                    cost_warning=cost_warning,
                 ),
                 redactor,
             )
@@ -237,6 +331,7 @@ class AgentAdapter:
         input_file: Path,
         *,
         python_executable: str | None = None,
+        subject_file: str | None = None,
     ) -> list[str]:
         replacements = {
             "{output_dir}": str(output_dir),
@@ -245,6 +340,8 @@ class AgentAdapter:
         }
         if python_executable is not None:
             replacements["{python}"] = python_executable
+        if subject_file is not None:
+            replacements["{subject_file}"] = subject_file
         argv = resolve_command_argv(agent.command, replacements=replacements)
         if not argv:
             raise AdapterError("agent command cannot be empty")
@@ -273,25 +370,21 @@ class AgentAdapter:
         inherited_keys = {"LANG", "LC_ALL"} if remote else self.inherited_env_keys
         env = {key: value for key, value in os.environ.items() if key in inherited_keys}
         env.update(agent.env)
-        redaction_values = {
-            key: value
-            for key, value in os.environ.items()
-            if key.startswith("MICRO_EVAL_SECRET_")
-        }
-        redaction_values.update({
-            key: value
-            for key, value in agent.env.items()
-            if key.startswith(Redactor.SECRET_ENV_PREFIX)
-        })
+        # Host values first, then agent.env values: a same-name entry keeps
+        # both values in the table (see Redactor.register).
+        redactor = Redactor.from_env()
+        for key, value in agent.env.items():
+            if key.startswith(Redactor.SECRET_ENV_PREFIX):
+                redactor.register(key, value)
         for name in agent.required_secrets:
             if name not in os.environ:
                 raise AdapterError(f"required secret missing from environment: {name}")
             env[name] = os.environ[name]
-            redaction_values[name] = os.environ[name]
+            redactor.register(name, os.environ[name])
         env["MICRO_EVAL_OUTPUT_DIR"] = str(output_dir)
         env["MICRO_EVAL_OUTPUT_FILE"] = str(output_file)
         env["MICRO_EVAL_TRACE_ID"] = trace_id
-        return env, Redactor(redaction_values)
+        return env, redactor
 
     async def _read_limited(self, stream: asyncio.StreamReader | None) -> tuple[bytes, bool]:
         return await read_limited(stream, self.output_cap_bytes)

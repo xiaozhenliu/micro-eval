@@ -24,13 +24,14 @@ from micro_eval.config.editor import (
     project_lock,
     redact_text,
 )
-from micro_eval.config.loader import ConfigError
+from micro_eval.config.loader import SKILLS_PROFILE_DEPRECATED_MARKER, ConfigError
 from micro_eval.config.planner import build_workspace_plan
 from micro_eval.engine.git_refs import (
     INVALID_GIT_REF_HINT,
     GitRefResolutionError,
     resolve_commit,
 )
+from micro_eval.models.column_environment import EffectiveEnvironment
 from micro_eval.models.ids import canonical_digest
 from micro_eval.models.run import RunPlan
 from micro_eval.server.models import ServerConfig
@@ -81,8 +82,64 @@ def plan_admission_digest(plan: RunPlan, ws_dir: Path | None = None) -> str:
     data = plan.model_dump(mode="json")
     for volatile in ("run_id", "created_at", "same_start_snapshot", "owner", "server_context"):
         data.pop(volatile, None)
-    for cell in data.get("cells", []):
+    if data.get("tool_permissions") is None:
+        # Keep ordinary plans on their historical digest (GRO-1238).
+        data.pop("tool_permissions", None)
+    if not data.get("derived_argv"):
+        # Same for plans without a harness-derived column (GRO-1285).
+        data.pop("derived_argv", None)
+    for plan_cell, cell in zip(plan.cells, data.get("cells", [])):
         cell.pop("cell_id", None)
+        # The resolved cell environment stays in the digest only when it
+        # differs from what the task's own fields say (a column or
+        # defaults.environment changed it); otherwise the plan keeps the
+        # digest it had before column-level environments (GRO-1292).
+        workspace = plan_cell.task.workspace
+        if plan_cell.environment is None or plan_cell.environment == EffectiveEnvironment(
+            isolation_level=workspace.isolation_level,
+            trust_level=workspace.trust_level,
+            network_policy=workspace.network_policy,
+        ):
+            cell.pop("environment", None)
+        configuration = cell.get("configuration")
+        if isinstance(configuration, dict) and configuration.get("environment") is None:
+            configuration.pop("environment", None)
+        if isinstance(configuration, dict) and plan_cell.configuration.mount_for_digest() is None:
+            # Columns without a mount, or with only the explicit form of the
+            # implicit legacy rule, keep their historical digest (GRO-1296).
+            configuration.pop("mount", None)
+        if isinstance(configuration, dict) and configuration.get("subject") is None:
+            # Keep plans without subjects on their historical digest.
+            configuration.pop("subject", None)
+        if isinstance(configuration, dict):
+            # Component fields are absent for an argv-style column (GRO-1285).
+            for key in ("harness", "model"):
+                if configuration.get(key) is None:
+                    configuration.pop(key, None)
+            if not configuration.get("params"):
+                configuration.pop("params", None)
+    # The derived skills_profile deprecation warnings are new in GRO-1062 and
+    # purely informational: excluding them keeps the admission digest of an
+    # otherwise unchanged pre-subject configuration byte-stable (R4).
+    warnings = data.get("migration_warnings")
+    if isinstance(warnings, list):
+        data["migration_warnings"] = [
+            warning for warning in warnings
+            if not (
+                isinstance(warning, str)
+                and SKILLS_PROFILE_DEPRECATED_MARKER in warning
+            )
+        ]
+    # Subject content is workspace state, not plan literals: fold the
+    # snapshot's per-configuration digests back in so editing a skill file
+    # after the preview invalidates the admission digest (GRO-1062).
+    if plan.same_start_snapshot is not None:
+        subject_digests = {
+            configuration_id: None if evidence is None else evidence.digest
+            for configuration_id, evidence in plan.same_start_snapshot.subjects.items()
+        }
+        if any(value is not None for value in subject_digests.values()):
+            data["subject_digests"] = subject_digests
     if ws_dir is None:
         return canonical_digest(data)
     return canonical_digest({"plan": data, "sources": _workspace_sources_digests(plan, ws_dir)})
@@ -319,8 +376,18 @@ def _safe_detail(message: str, roots: tuple[Path, ...] = ()) -> str:
 
 
 def _build_admissible_plan(ws_dir: Path, data_root: Path) -> RunPlan:
+    from micro_eval.server.subject_roots import ServerSubjectRootsError, server_subject_roots
+
     try:
-        plan = build_workspace_plan(ws_dir, strict_paths=True)
+        roots = server_subject_roots(data_root, ws_dir)
+    except ServerSubjectRootsError as exc:
+        # Roots are a security boundary: an invalid registration refuses the
+        # admission instead of falling back to defaults (plan §3.6).
+        raise EnqueueRefused(
+            "plan_build_failed", detail="server subject roots are invalid"
+        ) from exc
+    try:
+        plan = build_workspace_plan(ws_dir, strict_paths=True, subject_roots=roots)
     except ConfigError as exc:
         detail = _safe_detail(str(exc), (ws_dir, data_root))
         if getattr(exc, "reason", None) == "invalid_git_ref":
@@ -336,6 +403,18 @@ def _build_admissible_plan(ws_dir: Path, data_root: Path) -> RunPlan:
             "plan_build_failed",
             detail=f"output_dir must be {SERVER_OUTPUT_DIR} on the Team Server; fix it in the Advanced tab",
         )
+    # A verified, unmodified quick compare that enabled tool tiers is stamped
+    # into the plan (confirmations frozen) and checked against the cap as it is
+    # now, not as it was at submit time (GRO-1238). A workspace edited since
+    # generation is an ordinary project and gets neither.
+    from micro_eval.server.quick_compare_tools import cap_violation, read_sidecar
+
+    sidecar = read_sidecar(ws_dir)
+    if sidecar is not None:
+        plan = plan.model_copy(update={"tool_permissions": sidecar.provenance})
+        violation = cap_violation(plan, data_root)
+        if violation is not None:
+            raise EnqueueRefused("plan_build_failed", detail=violation)
     # The plan is persisted verbatim in queue.db for the worker. A declared
     # secret value must never be inside it (commands, env, task text): the
     # runtime injects secrets from MICRO_EVAL_SECRET_* via required_secrets

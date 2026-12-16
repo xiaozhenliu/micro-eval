@@ -28,6 +28,14 @@ class CostMetric(BaseModel):
     amount: float | None = None
     currency: str = "USD"
     source: str = "unavailable"
+    # Harness catalog id that reported the amount (``claude-code``); null for
+    # sources that are not a harness self-report (Langfuse, legacy values).
+    reporter: str | None = None
+    # Totals only: cells that carry an amount out of all cells summed over.
+    # Both null on per-cell metrics and on totals written before coverage
+    # existed, which are then treated as complete.
+    covered_cells: int | None = None
+    total_cells: int | None = None
 
 
 class ConfigurationStats(BaseModel):
@@ -82,6 +90,8 @@ class AggregationResult(BaseModel):
 
     schema_version: str = SCHEMA_VERSION
     per_configuration: dict[str, ConfigurationStats] = Field(default_factory=dict)
+    # Run-level cost total over every configuration, with coverage.
+    total_cost: CostMetric | None = None
 
     def __getitem__(self, key: str) -> ConfigurationStats:
         """Provide read compatibility with legacy aggregation mappings."""
@@ -92,6 +102,9 @@ class AggregationResult(BaseModel):
     def _migrate_legacy_mapping(cls, value: Any) -> Any:
         """Accept legacy {config_id: stats} aggregation mappings."""
         if isinstance(value, dict) and "per_configuration" not in value:
+            # Only schema_version is reserved: every other key of a legacy
+            # mapping is a configuration id, even one named "total_cost".
+            # (Run-level totals only exist in the per_configuration form.)
             per_configuration = {key: item for key, item in value.items() if key != "schema_version"}
             return {"schema_version": value.get("schema_version", SCHEMA_VERSION), "per_configuration": per_configuration}
         return value
@@ -126,6 +139,26 @@ class ComparisonResult(BaseModel):
     tasks: list[TaskComparison] = Field(default_factory=list)
 
 
+# Caveat attached to decisions of runs planned before per-dimension
+# comparability existed (architecture.md section 7).
+LEGACY_COMPARABILITY_CAVEAT = "run predates per-dimension comparability; only same-start checks applied"
+
+
+class Comparability(BaseModel):
+    """Per-dimension comparability of the baseline and candidate columns.
+
+    Derived only from ``SameStartSnapshot.dimension_digests`` and the persisted
+    evaluation contract, so a recompute from run.json is identical.
+    ``legacy`` means the run has no dimension digests (planned before the
+    feature) and the older same-start logic alone applied.
+    """
+
+    schema_version: str = SCHEMA_VERSION
+    status: Literal["comparable", "not_comparable", "legacy"]
+    differing_dimensions: list[str] = Field(default_factory=list)
+    tested_dimensions: list[str] | None = None
+
+
 class DecisionReport(BaseModel):
     """Evidence-linked decision report."""
 
@@ -141,6 +174,8 @@ class DecisionReport(BaseModel):
     timestamp: str = ""
     recommended_action: str = "review evidence"
     created_at: str = ""
+    # Null on decisions written before per-dimension comparability existed.
+    comparability: Comparability | None = None
 
     @model_validator(mode="before")
     @classmethod

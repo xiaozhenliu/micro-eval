@@ -199,9 +199,27 @@ expectations:
 Do not use `command: ["sh", "-c", "some command string"]`. If you need shell features, write a script file, commit it to your fixture, and invoke it with `command: ["bash", "scripts/my-check.sh"]`.
 :::
 
+### `file_scope`, `file_changed`, `change_limit` — Which files changed
+
+Three further types judge the set of files the agent changed, using a before/after file manifest taken by the engine (no git needed). `file_scope` takes an allow-list (`allowed_files`) and a deny-list (`readonly_files`, wins on overlap); `file_changed` requires a matching path to be added, modified or deleted; `change_limit` caps the number of changed files.
+
+```yaml
+expectations:
+  - type: file_scope
+    allowed_files: ["page-bounds/page_bounds.py"]
+    readonly_files: ["page-bounds/tests/**"]
+  - type: file_changed
+    path: "page-bounds/page_bounds.py"
+    change: modified
+  - type: change_limit
+    max_files: 2
+```
+
+These checks detect after the fact; they do not stop the agent from writing. Violations name the offending paths in the validation evidence, and a `workspace-changes.json` artifact lists the changes. Bytecode caches are ignored, so keep `verify_protected` (or run the tests from a clean copy with no cache files) when tests must stay protected. See the [task.yaml reference](/reference/task-yaml#expectation-types-file-scope-file-changed-change-limit) for glob rules, symlink handling and all known limitations.
+
 ### Protected tests in starter tasks
 
-The bundled `starter-tasks` template includes five small bug-fix tasks. Their command expectation invokes the installed `micro_eval.tools.verify_protected` module from the fixture directory. It checks the expected digest of `tests/`, runs those tests from a read-only temporary copy, then checks the workspace tests again. Editing or adding test files causes rejection; the agent should fix the module under test.
+The bundled `starter-tasks` template includes five small bug-fix tasks. Their command expectation invokes the installed `micro_eval.tools.verify_protected` module from the fixture directory. It checks the expected digest of `tests/`, runs those tests from a read-only temporary copy, then checks the workspace tests again. Editing or adding test files causes rejection; the agent should fix the module under test. Each task also declares a `file_scope` expectation (`tests/**` read-only, only the module file allowed), so changes outside the module, including new files under `tests/`, are reported with their exact paths in the evidence. `verify_protected` is kept as a second line because `file_scope` ignores `__pycache__` bytecode.
 
 This digest check is not process isolation. The module under test and the tests share a Python process, so malicious import-time code can still interfere with the test runner or files it can access. A passing result means the protected tests were unchanged at the digest checks and passed; inspect the workspace evidence and use an appropriate sandbox for adversarial agents.
 

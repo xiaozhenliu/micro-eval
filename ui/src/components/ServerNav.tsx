@@ -2,6 +2,7 @@ import Link from "next/link";
 import { MemberIdentity } from "@/components/MemberIdentity";
 
 const NAV_ITEMS = [
+  { label: "Quick compare", href: "/" },
   { label: "Workspaces", href: "/workspaces" },
   { label: "Queue", href: "/queue" },
   { label: "Templates", href: "/templates" },

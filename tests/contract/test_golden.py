@@ -61,6 +61,25 @@ def test_run_phase2_full_roundtrip() -> None:
     )
 
 
+def test_run_budget_stopped_roundtrip_and_decision() -> None:
+    """GRO-1294: stop_reason and the typed budget survive a round trip; the pinned
+    decision equals what the builder writes from the persisted record."""
+    from micro_eval.decision.summary import build_decision
+    from micro_eval.models.run import StopReason
+
+    data = _load("run-budget-stopped.json")
+    record = RunRecord.model_validate(data)
+    assert record.status.value == "partial"
+    assert record.stop_reason == StopReason.budget_exceeded
+    assert record.evaluation_contract is not None
+    assert record.evaluation_contract.budget_limit_usd == 1.0
+    assert record.decision is not None and record.decision.verdict.value == "inconclusive"
+    rebuilt = build_decision(record)
+    assert rebuilt.caveats == record.decision.caveats
+    assert "budget_exceeded: 3/6 cells not executed" in rebuilt.caveats
+    assert RunRecord.model_validate(_load("run-minimal.json")).stop_reason is None
+
+
 def test_run_minimal_roundtrip() -> None:
     """RunRecord with all optional fields null/empty parses correctly."""
     data = _load("run-minimal.json")
@@ -134,6 +153,34 @@ def test_run_p0_contract_roundtrip() -> None:
     assert record.replay_canonical is not None
     assert record.results[0].cell_snapshot is not None
     assert record.results[0].snapshot_gate_result is not None
+
+
+def test_subject_listing_roundtrip() -> None:
+    """SubjectListing (GRO-1063) parses and keeps the R10/R30 shape."""
+    from micro_eval.engine.subjects import SubjectEntry, SubjectListing, SubjectSkip
+
+    listing = SubjectListing.model_validate(_load("subject-listing.json"))
+    assert listing.schema_version == "1.0"
+    assert [status.alias for status in listing.roots] == [
+        "claude-user", "agents-user", "codex-user",
+    ]
+    assert listing.subjects[0] == SubjectEntry(
+        id="claude-user:review-helper",
+        alias="claude-user",
+        relative_path="review-helper",
+        name="review-helper",
+        version="1.2",
+        digest="b" * 64,
+    )
+    # Six fields per entry (R10), three per skip (R30), no extras anywhere.
+    assert set(listing.subjects[0].model_dump()) == {
+        "id", "alias", "relative_path", "name", "version", "digest",
+    }
+    assert listing.skipped == [
+        SubjectSkip(alias="claude-user", relative_path="dbs-foo", reason="symlink")
+    ]
+    assert listing.skipped_truncated is False
+    assert listing.truncated is False
 
 
 # ---------------------------------------------------------------------------
@@ -245,3 +292,86 @@ def test_golden_no_home_paths(golden_file: Path) -> None:
             f"{golden_file.name} contains a home directory path starting with '{forbidden_prefix}'. "
             "Golden fixtures must not leak local filesystem paths."
         )
+
+
+def test_component_goldens_roundtrip() -> None:
+    """Component-field fixtures (GRO-1285) parse and keep their shape."""
+    from micro_eval.harness.schema import HarnessCatalog
+    from micro_eval.models.artifact import Manifest
+    from micro_eval.models.dto_shapes import ProjectDraft
+
+    catalog = HarnessCatalog.model_validate(_load("harness-catalog.json"))
+    assert [entry.id for entry in catalog.harnesses] == ["claude-code", "codex-cli", "echo", "custom"]
+
+    manifest = Manifest.model_validate(_load("manifest-components.json"))
+    assert set(manifest.derived_argv) == {"claude", "echo"}
+    assert manifest.derived_argv["claude"][0] == "claude"
+
+    draft = ProjectDraft.model_validate(_load("project-draft-components.json"))
+    assert draft.configuration_errors == []
+    by_id = {configuration.id: configuration for configuration in draft.configurations}
+    assert by_id["claude"].harness == "claude-code"
+    assert by_id["claude"].params == {"max_turns": 5, "allowed_tools": ["WebSearch", "WebFetch"]}
+    # The derived argv in the draft equals the argv recorded in the manifest.
+    assert by_id["claude"].agent.command == manifest.derived_argv["claude"]
+    assert by_id["wrapper"].harness == "custom"
+
+
+def test_config_preview_goldens_keep_their_shape() -> None:
+    """The preview result (GRO-1293) matches the zod schema's strict key sets."""
+    ok = _load("config-preview-components.json")
+    broken = _load("config-preview-errors.json")
+    for payload in (ok, broken):
+        assert set(payload) == {"schema_version", "valid", "errors", "warnings", "baseline_id", "columns"}
+        for column in payload["columns"]:
+            assert set(column) == {
+                "id", "harness", "model", "params", "argv", "differing_dimensions", "environment",
+            }
+    assert ok["valid"] is True and ok["errors"] == []
+    assert ok["baseline_id"] == "claude"
+    assert {column["id"]: column["differing_dimensions"] for column in ok["columns"]} == {
+        "claude": None,
+        "echo": ["agent"],
+        "wrapper": ["agent", "subject"],
+    }
+    assert broken["valid"] is False
+    assert broken["errors"][0]["path"] == "configurations[0].params"
+
+
+def test_config_preview_matrix_goldens_keep_their_shape() -> None:
+    """A matrix draft (GRO-1286) previews with the same strict shape and matrix error paths."""
+    ok = _load("config-preview-matrix.json")
+    broken = _load("config-preview-matrix-errors.json")
+    for payload in (ok, broken):
+        assert set(payload) == {"schema_version", "valid", "errors", "warnings", "baseline_id", "columns"}
+    assert ok["valid"] is True and ok["baseline_id"] == "default"
+    assert {column["id"]: column["differing_dimensions"] for column in ok["columns"]} == {
+        "default": None,
+        "claude-sonnet-5-5": ["model"],
+    }
+    assert broken["valid"] is False
+    assert broken["errors"][0]["path"] == "matrix.params[1]"
+
+
+def test_environment_goldens_roundtrip() -> None:
+    """Column-level environment fixtures (GRO-1292) parse and keep their shape."""
+    from micro_eval.models.artifact import Manifest
+    from micro_eval.models.dto_shapes import ProjectDraft
+    from micro_eval.models.run import RunRecord
+
+    manifest = Manifest.model_validate(_load("manifest-environments.json"))
+    assert manifest.environments["open"]["hello"].network_policy.value == "full"
+    # The column's own network_policy beats defaults.environment; the other
+    # column inherits it.
+    assert manifest.environments["closed"]["hello"].network_policy.value == "none"
+    assert manifest.environments["closed"]["hello"].resource_limits == {"memory_mb": 2048, "cpu_cores": 2.0}
+
+    draft = ProjectDraft.model_validate(_load("project-draft-environments.json"))
+    by_id = {configuration.id: configuration for configuration in draft.configurations}
+    assert by_id["open"].environment is not None
+    assert by_id["open"].environment.network_policy == "full"
+    assert by_id["closed"].environment.resource_limits.memory_mb == 2048
+
+    run = RunRecord.model_validate(_load("run-environments.json"))
+    assert {r.failure_mode for r in run.results} == {None, "setup_failed"}
+    assert set(run.same_start_snapshot.environments) == {"a", "b"}

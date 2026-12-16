@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
+from micro_eval.models.column_environment import EffectiveEnvironment
 from micro_eval.models.decision import CostMetric
 
 SCHEMA_VERSION = "1.0"
@@ -29,7 +30,10 @@ class TraceRef(BaseModel):
     trace_id: str
     provider: str
     external_url: str | None = None
+    # Effective cost: the highest-priority source that has an amount.
     cost: "CostMetric | None" = None
+    # Every source that has an amount, highest priority first.
+    cost_sources: "list[CostMetric]" = Field(default_factory=list)
     summary: dict[str, str | int | float | bool | None] | None = None
 
 
@@ -57,3 +61,8 @@ class Manifest(BaseModel):
     artifacts: list[ArtifactRef] = Field(default_factory=list)
     evidence: list[EvidenceItem] = Field(default_factory=list)
     traces: list[TraceRef] = Field(default_factory=list)
+    # Plan-time argv of every harness-derived column (same text validate prints).
+    derived_argv: dict[str, list[str]] = Field(default_factory=dict)
+    # Declared environment of every column per task (same record the
+    # same-start snapshot holds): ``{configuration_id: {task_id: environment}}``.
+    environments: dict[str, dict[str, EffectiveEnvironment]] = Field(default_factory=dict)

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { getMemberName } from "@/lib/member-identity";
 import type { ConfigurationDraft, ProjectDraft } from "@/lib/project-schema";
-import { formatArgvSummary } from "@/lib/agent-presets";
+import { formatArgvSummary } from "@/lib/form-helpers";
 import { ConfigurationForm } from "./ConfigurationForm";
 
 interface ConfigurationListProps {
@@ -13,7 +13,11 @@ interface ConfigurationListProps {
   readOnly?: boolean;
 }
 
-type Mode = { kind: "list" } | { kind: "create" } | { kind: "edit"; configuration: ConfigurationDraft };
+type Mode =
+  | { kind: "list" }
+  | { kind: "create" }
+  | { kind: "edit"; configuration: ConfigurationDraft }
+  | { kind: "duplicate"; configuration: ConfigurationDraft };
 
 export function ConfigurationList({ workspaceId, initialDraft, readOnly = false }: ConfigurationListProps) {
   const [draft, setDraft] = useState(initialDraft);
@@ -49,12 +53,15 @@ export function ConfigurationList({ workspaceId, initialDraft, readOnly = false 
     }
   }
 
-  if (mode.kind === "create" || mode.kind === "edit") {
+  if (mode.kind === "create" || mode.kind === "edit" || mode.kind === "duplicate") {
     return (
       <ConfigurationForm
         workspaceId={workspaceId}
+        project={draft}
         existing={mode.kind === "edit" ? mode.configuration : null}
+        duplicateOf={mode.kind === "duplicate" ? mode.configuration : null}
         onCancel={() => setMode({ kind: "list" })}
+        onProjectUpdated={setDraft}
         onSaved={(updated) => {
           setDraft(updated);
           setMode({ kind: "list" });
@@ -101,6 +108,10 @@ export function ConfigurationList({ workspaceId, initialDraft, readOnly = false 
                     <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-xs text-neutral-300">{config.role}</span>
                   )}
                   <span className="text-xs text-neutral-500">×{config.repetitions}</span>
+                  <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-xs text-neutral-300">
+                    {config.harness ?? "custom"}
+                  </span>
+                  {config.model && <span className="text-xs text-neutral-500">{config.model}</span>}
                 </div>
                 <p className="mt-1 truncate font-mono text-xs text-neutral-500">
                   {formatArgvSummary(config.agent.command)}
@@ -113,6 +124,12 @@ export function ConfigurationList({ workspaceId, initialDraft, readOnly = false 
                   className="rounded border border-neutral-700 px-2.5 py-1 text-xs text-neutral-300 hover:border-neutral-500 transition-colors"
                 >
                   Edit
+                </button>
+                <button
+                  onClick={() => setMode({ kind: "duplicate", configuration: config })}
+                  className="rounded border border-neutral-700 px-2.5 py-1 text-xs text-neutral-300 hover:border-neutral-500 transition-colors"
+                >
+                  Duplicate
                 </button>
                 {pendingDeleteId === config.id ? (
                   <div className="flex items-center gap-2">

@@ -1,0 +1,301 @@
+{
+  "schema_version": "1.0",
+  "id": "run-environment-fixture",
+  "project_name": "environment-fixture",
+  "status": "completed",
+  "created_at": "2026-09-29T00:00:00+00:00",
+  "completed_at": "2026-09-29T00:01:00+00:00",
+  "failure_reason": null,
+  "stop_reason": null,
+  "output_dir": ".micro-eval/runs",
+  "config_hash": "config-hash-subject",
+  "tasks": [
+    "task-subject"
+  ],
+  "configurations": [
+    "a",
+    "b"
+  ],
+  "cells": [
+    "cell-a1",
+    "cell-b1"
+  ],
+  "results": [
+    {
+      "schema_version": "1.0",
+      "cell_id": "cell-a1",
+      "run_id": "run-subject-fixture",
+      "task_id": "task-subject",
+      "configuration_id": "a",
+      "configuration_name": "With skill",
+      "repetition": 1,
+      "status": "pass",
+      "score": 1.0,
+      "pass_fail": "pass",
+      "output_summary": "MOUNTED: .claude/skills/marker-skill/SKILL.md",
+      "stdout_summary": "MARKER: gro-1062-marker-a",
+      "stderr_summary": "",
+      "exit_code": 0,
+      "latency_s": 0.1,
+      "failure_mode": null,
+      "stdout_truncated": false,
+      "stderr_truncated": false,
+      "output_truncated": false,
+      "artifact_refs": [
+        "cell-a1::stdout::sub111"
+      ],
+      "evidence_refs": [
+        "cell-a1::evidence::process"
+      ],
+      "evaluation_refs": [
+        "cell-a1::validator::sub111"
+      ],
+      "trace_refs": [],
+      "cell_snapshot": {
+        "schema_version": "1.0",
+        "workspace_path": "/tmp/ws/a1",
+        "git_commit": null,
+        "dirty": null,
+        "setup_exit_code": null,
+        "timestamp": "2026-09-29T00:00:00+00:00",
+        "cleanup_status": "cleaned",
+        "cleanup_error": null
+      },
+      "snapshot_gate_result": {
+        "schema_version": "1.0",
+        "status": "pass",
+        "mismatch_fields": [],
+        "gate_version": "1.0",
+        "caveats": []
+      },
+      "subject_mount": null,
+      "conversation_turns": 0,
+      "conversation_ref": null
+    },
+    {
+      "schema_version": "1.0",
+      "cell_id": "cell-b1",
+      "run_id": "run-subject-fixture",
+      "task_id": "task-subject",
+      "configuration_id": "b",
+      "configuration_name": "No subject",
+      "repetition": 1,
+      "status": "error",
+      "score": 0.0,
+      "pass_fail": "fail",
+      "output_summary": "setup command failed",
+      "stdout_summary": "MOUNTED: none",
+      "stderr_summary": "",
+      "exit_code": null,
+      "latency_s": 0.1,
+      "failure_mode": "setup_failed",
+      "stdout_truncated": false,
+      "stderr_truncated": false,
+      "output_truncated": false,
+      "artifact_refs": [
+        "cell-b1::stdout::sub121"
+      ],
+      "evidence_refs": [
+        "cell-b1::evidence::process"
+      ],
+      "evaluation_refs": [
+        "cell-b1::validator::sub121"
+      ],
+      "trace_refs": [],
+      "cell_snapshot": {
+        "schema_version": "1.0",
+        "workspace_path": "/tmp/ws/b1",
+        "git_commit": null,
+        "dirty": null,
+        "setup_exit_code": null,
+        "timestamp": "2026-09-29T00:00:00+00:00",
+        "cleanup_status": "cleaned",
+        "cleanup_error": null
+      },
+      "snapshot_gate_result": {
+        "schema_version": "1.0",
+        "status": "pass",
+        "mismatch_fields": [],
+        "gate_version": "1.0",
+        "caveats": []
+      },
+      "subject_mount": null,
+      "conversation_turns": 0,
+      "conversation_ref": null
+    }
+  ],
+  "execution_order": [
+    "cell-a1",
+    "cell-b1"
+  ],
+  "execution_seed": null,
+  "migration_warnings": [],
+  "same_start_snapshot": {
+    "schema_version": "1.0",
+    "workspace_type": "blank",
+    "git_commit": null,
+    "dirty": null,
+    "config_hash": "config-hash-subject",
+    "configuration_digests": {
+      "a": "digest-a",
+      "b": "digest-b"
+    },
+    "task_revisions": {
+      "task-subject": "revision-subject"
+    },
+    "python_version": "3.11.0",
+    "setup_commands_digest": null,
+    "guardrails_digest": "guardrails-subject",
+    "sandbox_resource_limits": null,
+    "workspace_map": null,
+    "sandbox_policy": null,
+    "network_policy": null,
+    "environments": {
+      "a": {
+        "task-subject": {
+          "schema_version": "1.0",
+          "isolation_level": "logical",
+          "trust_level": "trusted",
+          "network_policy": "full",
+          "resource_limits": {}
+        }
+      },
+      "b": {
+        "task-subject": {
+          "schema_version": "1.0",
+          "isolation_level": "container",
+          "trust_level": "untrusted",
+          "network_policy": "none",
+          "resource_limits": {
+            "memory_mb": 2048,
+            "cpu_cores": 2.0
+          }
+        }
+      }
+    },
+    "toolchain_fingerprint": null,
+    "fixture_digests": {},
+    "subjects": {
+      "a": null,
+      "b": null
+    },
+    "dimension_digests": {
+      "a": {
+        "harness": "11332d2320497048fee7077178f878a0c61659a09b68e4d0aec183ed149595a8",
+        "model": "2c68f21a6e2c7fab9ec496809b43ef8b613e586b0ebb0b90e69aba3748f51812",
+        "params": "4c466d84f0e220ad4b4b132d8666c866f9b15a2afa65a16166e52b962e2975da",
+        "subject": "c6c4968850114c65b2352c33c8518067227698f9847a4d9011464e9f41461d12",
+        "environment": "3b4d589a68892327fadfc4539402f21a19ad7f28733ac7ca098242cf10fbab92"
+      },
+      "b": {
+        "harness": "11332d2320497048fee7077178f878a0c61659a09b68e4d0aec183ed149595a8",
+        "model": "2c68f21a6e2c7fab9ec496809b43ef8b613e586b0ebb0b90e69aba3748f51812",
+        "params": "4c466d84f0e220ad4b4b132d8666c866f9b15a2afa65a16166e52b962e2975da",
+        "subject": "c6c4968850114c65b2352c33c8518067227698f9847a4d9011464e9f41461d12",
+        "environment": "e6d14a8f65a67a41cbd40779bd2bf7f8a5f0ff33afea449f37b916d171eeb6e6"
+      }
+    },
+    "timestamp": "2026-09-29T00:00:00+00:00",
+    "caveats": []
+  },
+  "replay_canonical": null,
+  "artifacts": [
+    {
+      "schema_version": "1.0",
+      "artifact_id": "cell-a1::stdout::sub111",
+      "kind": "stdout",
+      "path": "cells/cell-a1/stdout.txt",
+      "sha256": "sub111",
+      "size_bytes": 6,
+      "media_type": "text/plain",
+      "redacted": true,
+      "warning": null
+    },
+    {
+      "schema_version": "1.0",
+      "artifact_id": "cell-b1::stdout::sub121",
+      "kind": "stdout",
+      "path": "cells/cell-b1/stdout.txt",
+      "sha256": "sub121",
+      "size_bytes": 6,
+      "media_type": "text/plain",
+      "redacted": true,
+      "warning": null
+    }
+  ],
+  "evidence": [
+    {
+      "schema_version": "1.0",
+      "evidence_id": "cell-a1::evidence::process",
+      "kind": "process",
+      "summary": "status=pass exit_code=0",
+      "source_kind": "artifact_ref",
+      "source_ref": "cell-a1::stdout::sub111",
+      "cell_id": "cell-a1",
+      "status": "passed",
+      "severity": "info",
+      "artifact_refs": [
+        "cell-a1::stdout::sub111"
+      ],
+      "metadata": {}
+    },
+    {
+      "schema_version": "1.0",
+      "evidence_id": "cell-b1::evidence::process",
+      "kind": "process",
+      "summary": "status=pass exit_code=0",
+      "source_kind": "artifact_ref",
+      "source_ref": "cell-b1::stdout::sub121",
+      "cell_id": "cell-b1",
+      "status": "passed",
+      "severity": "info",
+      "artifact_refs": [
+        "cell-b1::stdout::sub121"
+      ],
+      "metadata": {}
+    }
+  ],
+  "traces": [],
+  "evaluations": [
+    {
+      "schema_version": "1.0",
+      "evaluation_id": "cell-a1::validator::sub111",
+      "cell_id": "cell-a1",
+      "evaluator_type": "validator",
+      "evaluator": "micro-eval-deterministic-validator",
+      "pass_fail": "pass",
+      "score": 1.0,
+      "scores": {},
+      "evaluator_meta": null,
+      "rubric_hash": null,
+      "comment": "ok",
+      "evidence_refs": [
+        "cell-a1::evidence::process"
+      ],
+      "created_at": "20260929T000000Z"
+    },
+    {
+      "schema_version": "1.0",
+      "evaluation_id": "cell-b1::validator::sub121",
+      "cell_id": "cell-b1",
+      "evaluator_type": "validator",
+      "evaluator": "micro-eval-deterministic-validator",
+      "pass_fail": "pass",
+      "score": 1.0,
+      "scores": {},
+      "evaluator_meta": null,
+      "rubric_hash": null,
+      "comment": "ok",
+      "evidence_refs": [
+        "cell-b1::evidence::process"
+      ],
+      "created_at": "20260929T000000Z"
+    }
+  ],
+  "decision": null,
+  "configuration_roles": {},
+  "evaluation_contract": null,
+  "denominator_policy": "include_failed",
+  "owner": null,
+  "server_context": null
+}

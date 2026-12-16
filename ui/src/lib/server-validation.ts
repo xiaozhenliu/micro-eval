@@ -4,6 +4,9 @@ import { getServerDataRoot } from "./server-mode";
 
 const MEMBER_RE = /^[a-zA-Z0-9._-]{1,64}$/;
 
+/** Member-name pattern shared by the header validator and the client prompt. */
+export { MEMBER_RE };
+
 /**
  * Validates write requests: content-type and X-Micro-Eval-Member header.
  * Returns { member } on success, or a NextResponse error on failure.
@@ -19,14 +22,25 @@ export function validateWriteRequest(
       { status: 400 },
     );
   }
-  const member = request.headers.get("x-micro-eval-member");
-  if (!member || !MEMBER_RE.test(member)) {
+  const member = readMemberHeader(request);
+  if (!member) {
     return NextResponse.json(
       { error: "valid X-Micro-Eval-Member header required" },
       { status: 400 },
     );
   }
   return { member };
+}
+
+/**
+ * Reads the X-Micro-Eval-Member request header. Returns null when absent or
+ * malformed. GET routes (no content-type requirement) use this to identify
+ * the voter without treating it as an authorization decision.
+ */
+export function readMemberHeader(request: Request): string | null {
+  const member = request.headers.get("x-micro-eval-member");
+  if (!member || !MEMBER_RE.test(member)) return null;
+  return member;
 }
 
 /**
@@ -158,9 +172,48 @@ export function redactDeclaredSecrets(text: string, env: NodeJS.ProcessEnv = pro
 const SOURCE_PREFLIGHT_DETAIL_RE =
   /^(task [A-Za-z0-9_.:-]+: (?:workspace source not found|workspace source is not a git repo|git ref cannot be resolved for workspace source): )(\.|[^/\\\r\n][^\\\r\n]*)$/;
 
+// `configuration <id>: subject <alias>:<relative_path> <reason>` — the
+// unified subject plan-build error (GRO-1063). The engine guarantees the
+// reason never carries a host path; the suffix is still scrubbed again here
+// before the relative subject path is preserved verbatim.
+const SUBJECT_PREFIX_RE = /^(configuration [A-Za-z0-9_.:-]+: subject [a-z][a-z0-9-]{0,31}:)(.*)$/;
+const SUBJECT_PATH_SPLIT_RE = /^((?:[^/\\\s:]+\/)*[^/\\\s:]+)([\s:].*)?$/;
+const ABSOLUTE_PATH_RE = /(?:\/[\w./-]+|[A-Z]:\\[\w.\\-]+)/g;
+
+function relativeSubjectPathIsSafe(path: string): boolean {
+  return path
+    .split("/")
+    .every((part) => part !== "" && part !== "." && part !== "..");
+}
+
+function scrubSuffix(suffix: string): string {
+  return suffix.replace(ABSOLUTE_PATH_RE, "<path>");
+}
+
 /** Preserve validated relative source paths without relaxing generic error masking. */
 export function sanitizePlanBuildDetail(detail: string, env: NodeJS.ProcessEnv = process.env): string {
   const redacted = redactDeclaredSecrets(detail, env);
+  const subjectMatch = SUBJECT_PREFIX_RE.exec(redacted);
+  if (subjectMatch) {
+    const [, prefix, rest] = subjectMatch;
+    const split = SUBJECT_PATH_SPLIT_RE.exec(rest);
+    if (split) {
+      const path = split[1];
+      const suffix = split[2] === undefined ? "" : scrubSuffix(split[2]);
+      if (relativeSubjectPathIsSafe(path) && path.length <= 1024) {
+        if (prefix.length + path.length + suffix.length <= 200) {
+          return prefix + path + suffix;
+        }
+        // Keep the fixed prefixes and truncate only the subject path so the
+        // error stays actionable within the 200-char disclosure budget.
+        const budget = 200 - prefix.length - suffix.length;
+        if (budget >= 4) {
+          return `${prefix}${path.slice(0, budget - 3)}...${suffix}`;
+        }
+      }
+    }
+    return sanitizeErrorDetail(redacted);
+  }
   const match = SOURCE_PREFLIGHT_DETAIL_RE.exec(redacted);
   if (!match) return sanitizeErrorDetail(redacted);
   const [, prefix, source] = match;

@@ -1,3 +1,4 @@
+import { NOMINAL_COST_LABEL, NOMINAL_COST_TITLE, isNominalCostReporter } from "@/lib/cost";
 import type { TraceRef } from "@/lib/schema";
 
 export function TraceViewer({ traces }: { traces: TraceRef[] }) {
@@ -20,7 +21,10 @@ export function TraceViewer({ traces }: { traces: TraceRef[] }) {
                 )}
               </div>
               <div className="mt-1 text-xs text-neutral-500">
-                cost: {trace.cost?.amount == null ? `unavailable (${trace.cost?.source ?? "unavailable"})` : `$${trace.cost.amount.toFixed(4)}`}
+                cost: {trace.cost?.amount == null ? `unavailable (${trace.cost?.source ?? "unavailable"})` : `$${trace.cost.amount.toFixed(4)} (${trace.cost.source})`}
+                {trace.cost?.amount != null && isNominalCostReporter(trace.cost.reporter) && (
+                  <span className="ml-2" title={NOMINAL_COST_TITLE}>{NOMINAL_COST_LABEL}</span>
+                )}
               </div>
               {trace.summary && (
                 <dl className="mt-2 grid gap-1 text-xs text-neutral-400 md:grid-cols-2">

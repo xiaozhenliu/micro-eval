@@ -84,7 +84,7 @@ Expectations 是在 agent 子进程退出后执行的确定性检查，按顺序
 
 | 字段 | 类型 | 必填 | 默认值 | 描述 |
 |---|---|---|---|---|
-| `type` | `string` | 是 | — | `exit_code`、`contains`、`file_exists`、`command` 之一。 |
+| `type` | `string` | 是 | — | `exit_code`、`contains`、`file_exists`、`command`、`file_scope`、`file_changed`、`change_limit` 之一。 |
 | `value` | `string \| int \| null` | 否 | `null` | 期望值。`exit_code` 类型为整数，`contains` 类型为子字符串。 |
 | `path` | `string \| null` | 否 | `null` | 相对于 workspace 根目录的文件路径，供 `file_exists` 使用。 |
 | `stream` | `string` | 否 | `"output"` | `contains` 检查的目标流，可选 `stdout`、`stderr`、`output`（stdout + stderr 合并）。 |
@@ -179,6 +179,54 @@ command: [pytest, tests/]
 ```
 :::
 
+### Expectation 类型：`file_scope`、`file_changed`、`change_limit`
+
+这三种类型判定 **agent 改了哪些文件**。引擎在 agent 运行前采集一份文件清单，在 agent 退出后（任何 validator 命令之前）再采集一份，比较两者得到变更清单，因此不依赖 git，也不依赖 diff 文本。适用于本地 provider 上的 `blank`、`files`、`git_repo` workspace。
+
+| 类型 | 字段 | 通过条件 |
+|---|---|---|
+| `file_scope` | `allowed_files: string[]`、`readonly_files: string[]`（至少给一个） | 没有任何变更路径违反这两个列表。 |
+| `file_changed` | `path`（glob，也接受 `value` 别名）、`change`：`any` \| `added` \| `modified` \| `deleted`（默认 `any`） | 至少有一个变更路径匹配 `path` 且变更类型相符。 |
+| `change_limit` | `max_files: int`（>= 0） | 变更文件数不超过 `max_files`。 |
+
+```yaml
+expectations:
+  - type: file_scope
+    allowed_files: ["page-bounds/page_bounds.py"]   # 白名单
+    readonly_files: ["page-bounds/tests/**"]        # 黑名单，优先于 allowed_files
+  - type: file_changed
+    path: "page-bounds/page_bounds.py"
+    change: modified
+  - type: change_limit
+    max_files: 2
+```
+
+**匹配规则**
+
+- glob 为 POSIX 风格，相对于 workspace 根目录（agent 的工作目录），区分大小写。`files` workspace 的源目录按原名拷贝到根下，因此要写 `page-bounds/tests/**`，与 `cwd: "page-bounds"` 的写法一致。
+- `*` 不跨 `/`；`**` 匹配零到多级目录（只能作为完整路径段）；`?` 匹配单个字符；`[abc]`、`[!abc]` 为字符集。`dir/` 等价于 `dir/**`，结尾的 `**` 至少匹配一段（`dir/**` 匹配 `dir/a`，不匹配 `dir` 本身）。不支持花括号展开（`{a,b}`）、`!` 取反和正则。
+- 绝对路径、`..`、反斜杠、盘符前缀、空串以及段内的 `**`（如 `a**b`）会在加载 task 时被拒绝。
+- `allowed_files` 是白名单：任何不匹配其中任一 glob 的变更路径都算违规。省略则不启用白名单。
+- `readonly_files` 是黑名单：匹配路径上的任何变更（新增、修改、删除、模式位变化、类型变化）都算违规。路径同时命中两个列表时，`readonly_files` 优先。
+- 重命名按“删除 + 新增”处理，两端路径都要通过检查。
+- 新增或修改、且指向 workspace 之外（绝对路径目标，或用 `..` 逃出根目录）的符号链接，无论 glob 是否放行都算违规（`symlink_escape`）。链接永远不会被跟随。仅当 task 含 `file_scope` 期望时生效。
+- 如果无法生成清单（条目过多、扫描出错、远端 provider、workspace 未就绪），该期望**判失败**，并标明 `unavailable: <原因>`，不会部分通过，也不会静默放行。
+- 违规会使 validator 判失败，cell 状态为 `failed`，不新增 cell 状态。agent 超时时范围检查仍会执行，因为超时前的写入是事实。
+
+**Evidence 与产物**
+
+每条期望产生各自的 validation evidence，例如 `file_scope: 2 violation(s): tests/test_x.py (modified), src/new.py (added, not in allowed_files)`。摘要经过脱敏并截断到 500 字符；结构化违规列表最多 50 条（`rule` 取 `readonly`、`not_allowed` 或 `symlink_escape`）。
+
+含这三类期望之一的 task 还会落盘 `workspace-changes.json` 产物（kind 为 `file_changes`）：每条变更记录 `path`、`change`、`size_before`、`size_after`，另有 `entries_scanned` 与 `truncated`。产物不包含文件内容和哈希，路径已脱敏，并受 `artifact_cap_bytes` 约束。不含这些期望的 task 行为与以前完全一致：不扫描，也没有额外产物。
+
+**已知限制（v1）**
+
+- 只做事后检测，不阻止写入；`logical` 隔离下 agent 仍可写任意位置，只是 cell 会被判失败。
+- 清单在 agent 退出后、validator 命令之前采集。agent 遗留的后台进程之后的写入，以及 validator 命令执行期间的写入都不会被发现。validator 执行窗口仍由 `verify_protected` 覆盖，受保护测试请继续保留它。
+- 字节码缓存（`**/__pycache__/**`、`*.pyc`、`*.pyo`）被忽略。因此 agent 可以在只读目录下伪造 `.pyc` 而不被 `file_scope` 发现，Python 可能加载它。依赖 Python 测试判定的 task 请保留 `verify_protected`：它拷贝测试时不带缓存，并以 `PYTHONDONTWRITEBYTECODE=1` 运行。只设置这个变量并不够，因为 Python 仍会加载已存在的 `.pyc`；替代做法是在不含任何缓存文件的干净副本中运行测试。
+- 空目录的创建 / 删除和 workspace 根目录下 `.git` 的内容不检测（子目录里嵌套的 `.git` 与其他路径一样会被扫描）。
+- 不支持远端 provider（判为 unavailable 失败）；不支持行级或内容级补丁断言。
+
 ---
 
 ## WorkspaceSpec
@@ -195,6 +243,8 @@ command: [pytest, tests/]
 | `isolation_level` | `string` | 否 | `"logical"` | 可选 `logical`、`os_policy`、`container`、`vm`。 |
 | `trust_level` | `string` | 否 | `"trusted"` | 可选 `trusted`、`semi_trusted`、`untrusted`、`adversarial`，用于通知沙箱策略。 |
 | `network_policy` | `string \| null` | 否 | `null` | 可选 `full`、`allowlist`、`none` 或 `null`（继承自 configuration）。 |
+
+`isolation_level`、`trust_level` 和 `network_policy` 只是最后一层默认值：`eval.yaml` 里配置的 `environment` 和 `defaults.environment` 对每个字段优先生效（见[列级 environment](/zh/reference/eval-yaml#environment-列级隔离)）。
 | `fixtures` | `FixtureSource[]` | 否 | `[]` | 注入 workspace 的额外文件，支持可选的 digest 校验。 |
 | `toolchain` | `ToolchainSpec \| null` | 否 | `null` | 用于可比性跟踪的运行时和 lockfile 指纹。 |
 
@@ -547,6 +597,9 @@ tags: [sandboxed, untrusted]
 | `contains` | agent 输出中的子字符串 | `value`（string）、`stream` |
 | `file_exists` | workspace 中是否存在文件 | `path` |
 | `command` | 外部命令退出码为 0 | `command`（argv 列表）、`cwd`、`timeout_s` |
+| `file_scope` | 变更文件落在 `allowed_files` 内且不触碰 `readonly_files` | `allowed_files`、`readonly_files` |
+| `file_changed` | 有匹配的文件被新增 / 修改 / 删除 | `path`（glob）、`change` |
+| `change_limit` | 变更文件数有上限 | `max_files` |
 
 ### WorkspaceSpec — type 取值
 

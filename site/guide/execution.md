@@ -71,6 +71,25 @@ guardrails:
 For CPU-bound agent workloads, set `max_concurrency` to the number of available cores. For API-bound agents (LLM calls), higher values (8–16) are safe. Watch memory — each cell may clone a git worktree and spawn a subprocess.
 :::
 
+## Cost Budget
+
+Set `evaluation.budget.budget_usd` to cap the cost of one run:
+
+```yaml
+evaluation:
+  budget:
+    budget_usd: 5.0    # a finite number greater than 0; null = no limit
+```
+
+Before each cell is scheduled, micro-eval adds up the known cost of the cells already finished. When the total reaches `budget_usd`, it schedules no more cells. Cells already running finish: stopping an agent mid-run would waste the usage it already consumed and leave an incomplete result. So the budget is not a hard cap, and the run can overshoot by about `max_concurrency − 1` cells.
+
+- The run ends with status `partial` and `stop_reason: budget_exceeded`; finished cells keep their results. If the last cell is the one that reaches the budget, nothing is left unrun and the run is `completed`. If you also cancel the run, `cancelled` wins.
+- The decision is `inconclusive`, and its caveats list the cells that were not executed (see [Decision](/guide/decision#caveats-and-confidence)).
+- Only cells with a known cost count. Cost comes from the harness's own report (`claude-code` columns) or Langfuse; a cell without either counts as 0. The decision says how many executed cells had unknown cost.
+- LLM judge cost is not counted.
+- `validate` and `run` warn when a budget is set but no column has a cost source (no harness reports its own cost and Langfuse is not configured). The run still proceeds and the budget never stops it.
+- Quick compare sets no budget.
+
 ## Per-Cell Lifecycle
 
 Each cell goes through the same lifecycle. A failure at any step is recorded and skips remaining steps for that cell — but does not affect other cells.

@@ -2,7 +2,8 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { getMemberName, setMemberName as persistMemberName } from "@/lib/member-identity";
+import { setMemberName as persistMemberName } from "@/lib/member-identity";
+import { useMemberName } from "@/lib/use-member-name";
 
 interface Template {
   id: string;
@@ -16,7 +17,10 @@ export default function NewWorkspacePage() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [templateId, setTemplateId] = useState("");
-  const [memberName, setMemberName] = useState(() => getMemberName());
+  // null = the user has not typed yet, so the field follows the stored name.
+  const storedMemberName = useMemberName();
+  const [memberDraft, setMemberName] = useState<string | null>(null);
+  const memberName = memberDraft ?? storedMemberName;
   const [templates, setTemplates] = useState<Template[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);

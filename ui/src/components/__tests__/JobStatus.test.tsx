@@ -2,11 +2,17 @@
  * GRO-556: JobStatus is the landing view after "Enqueue Run". It must poll
  * the job endpoint, surface progress and errors, and hand the user over to
  * the run page once the job is done.
+ *
+ * GRO-1066 (R20): quick compare jobs pass redirectTo="compare" (from the
+ * whitelisted `?then=compare` query) and land on the blind side-by-side
+ * page; failed/cancelled jobs never auto-redirect and only show the manual
+ * side-by-side link for a run of the same workspace.
  */
 
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, waitFor, cleanup } from "@testing-library/react";
 import { JobStatus, type JobView } from "../JobStatus";
+import { parseJobRedirect } from "@/lib/job-redirect";
 
 const replaceMock = vi.hoisted(() => vi.fn());
 
@@ -139,5 +145,104 @@ describe("JobStatus", () => {
     expect(await screen.findByText("This job belongs to a different workspace.")).toBeTruthy();
     expect(screen.queryByRole("link", { name: "View run" })).toBeNull();
     expect(replaceMock).not.toHaveBeenCalled();
+  });
+
+  it("redirects a done quick compare job to the blind compare page when redirectTo=compare (R20)", async () => {
+    mockFetchJob(jobFixture({ status: "done", run_id: "run-20260912T095224Z-cd9c877d" }));
+
+    render(
+      <JobStatus
+        workspaceId="ws-1"
+        jobId="job-20260912T095224Z-f338f30f"
+        pollIntervalMs={60_000}
+        redirectTo="compare"
+      />,
+    );
+
+    const link = await screen.findByRole("link", { name: "View side-by-side" });
+    expect(link.getAttribute("href")).toBe("/workspace/ws-1/run/run-20260912T095224Z-cd9c877d/compare");
+    await waitFor(() =>
+      expect(replaceMock).toHaveBeenCalledWith("/workspace/ws-1/run/run-20260912T095224Z-cd9c877d/compare"),
+    );
+  });
+
+  it("keeps the run-page redirect when redirectTo is left at its default", async () => {
+    mockFetchJob(jobFixture({ status: "done", run_id: "run-20260912T095224Z-cd9c877d" }));
+
+    render(
+      <JobStatus
+        workspaceId="ws-1"
+        jobId="job-20260912T095224Z-f338f30f"
+        pollIntervalMs={60_000}
+        redirectTo="run"
+      />,
+    );
+
+    await screen.findByRole("link", { name: "View run" });
+    expect(screen.queryByRole("link", { name: "View side-by-side" })).toBeNull();
+    await waitFor(() =>
+      expect(replaceMock).toHaveBeenCalledWith("/workspace/ws-1/run/run-20260912T095224Z-cd9c877d"),
+    );
+  });
+
+  it("never auto-redirects a failed quick compare job but still offers the manual side-by-side link (R20)", async () => {
+    mockFetchJob(
+      jobFixture({ status: "failed", error: "worker exploded", run_id: "run-20260912T095224Z-cd9c877d" }),
+    );
+
+    render(
+      <JobStatus
+        workspaceId="ws-1"
+        jobId="job-20260912T095224Z-f338f30f"
+        pollIntervalMs={60_000}
+        redirectTo="compare"
+      />,
+    );
+
+    expect(await screen.findByText("worker exploded")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "View side-by-side" }).getAttribute("href")).toBe(
+      "/workspace/ws-1/run/run-20260912T095224Z-cd9c877d/compare",
+    );
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+
+  it("does not generate any side-by-side link for a job of another workspace, even with redirectTo=compare (F13 + R20)", async () => {
+    mockFetchJob(
+      jobFixture({
+        workspace_id: "ws-other",
+        status: "cancelled",
+        run_id: "run-20260912T095224Z-cd9c877d",
+      }),
+    );
+
+    render(
+      <JobStatus
+        workspaceId="ws-1"
+        jobId="job-20260912T095224Z-f338f30f"
+        pollIntervalMs={60_000}
+        redirectTo="compare"
+      />,
+    );
+
+    expect(await screen.findByText("This job belongs to a different workspace.")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "View side-by-side" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "View run" })).toBeNull();
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("parseJobRedirect (?then= whitelist, GRO-1066 R20)", () => {
+  it("accepts only the literal compare and treats everything else as run", () => {
+    expect(parseJobRedirect("compare")).toBe("compare");
+    for (const raw of [undefined, "", "run", "matrix", "COMPARE", "compare ", "quick", 0]) {
+      expect(parseJobRedirect(raw as string | undefined)).toBe("run");
+    }
+    // Repeated query keys: Next.js delivers an array, which the whitelist
+    // treats as absent — `?then=compare&then=junk` must not redirect
+    // (adversarial review finding 6).
+    expect(parseJobRedirect(["compare"])).toBe("run");
+    expect(parseJobRedirect(["run", "compare"])).toBe("run");
+    expect(parseJobRedirect(["compare", "compare"])).toBe("run");
+    expect(parseJobRedirect([])).toBe("run");
   });
 });

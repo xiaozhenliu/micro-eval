@@ -3,7 +3,7 @@ title: "micro-eval Architecture Guardrails"
 language: en
 authoritative: true
 date: 2026-06-02
-updated_at: 2026-09-27T16:00+08:00
+updated_at: 2026-09-29T12:58+08:00
 status: draft
 type: engineering-guidelines
 tags:
@@ -14,7 +14,7 @@ tags:
 
 # micro-eval Architecture Guardrails
 
-This document turns the Unicorn architecture invariants into engineering implementation boundaries. Architectural facts follow Part I of `docs/superpowers/specs/2026-06-02-unicorn-design.md`.
+This document turns the Unicorn architecture invariants into engineering implementation boundaries. Architectural facts follow Part I of `docs/superpowers/specs/architecture.md`.
 
 ## Decision loop
 

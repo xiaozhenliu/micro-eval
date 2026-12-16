@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0",
+  "run_id": "run-components-fixture",
+  "artifacts": [],
+  "evidence": [],
+  "traces": [],
+  "derived_argv": {
+    "claude": [
+      "claude",
+      "-p",
+      "--setting-sources",
+      "project",
+      "--output-format",
+      "json",
+      "--model=claude-sonnet-5-5",
+      "--permission-mode",
+      "acceptEdits",
+      "--max-turns",
+      "5",
+      "--allowedTools",
+      "WebSearch,WebFetch"
+    ],
+    "echo": [
+      "{python}",
+      "-m",
+      "micro_eval.harness.echo_agent"
+    ]
+  },
+  "environments": {}
+}

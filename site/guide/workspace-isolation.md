@@ -192,6 +192,10 @@ workspace:
   network_policy: none
 ```
 
+## Different environments per column
+
+The isolation fields above can also be set per column, so one run can compare an agent in two environments. Put them in the configuration's `environment`, or in `defaults.environment` for the whole project; each field falls back from the column to `defaults.environment` to the task `workspace` field to `logical`. The task `setup` runs in each column's own environment, so a setup that needs the network fails in a column with `network_policy: none` and is reported as `setup_failed`, separately from agent failures. See [Environment](/reference/eval-yaml#environment-per-column-isolation).
+
 ## SameStartSnapshot: Comparability Dimensions
 
 Every run records a `SameStartSnapshot` — a fingerprint of the conditions that produced the results. Two runs are considered directly comparable only if all dimensions match.
@@ -201,8 +205,9 @@ Every run records a `SameStartSnapshot` — a fingerprint of the conditions that
 | `workspace_type` | `blank`, `files`, or `git_repo` |
 | `git_commit` | Pinned commit SHA (for `git_repo` workspaces) |
 | `fixture_digests` | SHA-256 of each source file (for `files` workspaces) |
-| `sandbox_policy` | `logical`, `os_policy`, `vm`, etc. |
-| `network_policy` | `full`, `allowlist`, or `none` |
+| `sandbox_policy` | `logical`, `os_policy`, `vm`, etc. when every column uses the same level; empty when columns differ |
+| `network_policy` | `full`, `allowlist`, or `none` when every column uses the same one; empty when columns differ |
+| `environments` | The effective environment of each column for each task |
 | `toolchain_fingerprint` | Python version, uv lockfile hash, key binary versions |
 | `config_hash` | Hash of the configuration block used for this run |
 

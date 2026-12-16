@@ -1,0 +1,28 @@
+{
+  "schema_version": "1.0",
+  "evaluation_id": "cell-b1::human::pairwisefff",
+  "cell_id": "cell-b1",
+  "evaluator_type": "human",
+  "evaluator": "fixture-member",
+  "pass_fail": "pass",
+  "score": 1.0,
+  "scores": {},
+  "evaluator_meta": {
+    "pairwise_vote": {
+      "schema_version": "1.0",
+      "pair_id": "pair-0123456789abcdef",
+      "winner_configuration_id": "baseline",
+      "same": false,
+      "left_configuration_id": "baseline",
+      "right_configuration_id": "candidate",
+      "winner_slot": "left",
+      "slot": "left"
+    }
+  },
+  "rubric_hash": null,
+  "comment": "left output looked better",
+  "evidence_refs": [
+    "cell-b1::evidence::human-pairwisefff"
+  ],
+  "created_at": "20260612T000000Z"
+}

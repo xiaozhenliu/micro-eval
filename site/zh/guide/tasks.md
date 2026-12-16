@@ -199,9 +199,27 @@ expectations:
 不要使用 `command: ["sh", "-c", "some command string"]`。如果需要 shell 特性，请写一个脚本文件，将其提交到 fixture，然后用 `command: ["bash", "scripts/my-check.sh"]` 调用。
 :::
 
+### `file_scope`、`file_changed`、`change_limit` — 改了哪些文件
+
+另外三种类型根据引擎采集的前后文件清单（无需 git）判定 agent 改了哪些文件。`file_scope` 接受白名单（`allowed_files`）和黑名单（`readonly_files`，两者重叠时黑名单优先）；`file_changed` 要求某个匹配路径被新增、修改或删除；`change_limit` 限制变更文件总数。
+
+```yaml
+expectations:
+  - type: file_scope
+    allowed_files: ["page-bounds/page_bounds.py"]
+    readonly_files: ["page-bounds/tests/**"]
+  - type: file_changed
+    path: "page-bounds/page_bounds.py"
+    change: modified
+  - type: change_limit
+    max_files: 2
+```
+
+这些检查是事后检测，不会阻止 agent 写文件。违规路径会写进 validation evidence，`workspace-changes.json` 产物列出所有变更。字节码缓存被忽略，因此需要保护测试时请保留 `verify_protected`（或在不含缓存文件的干净副本中运行测试）。glob 规则、符号链接处理和全部已知限制见 [task.yaml 参考](/zh/reference/task-yaml#expectation-类型-file-scope、file-changed、change-limit)。
+
 ### starter task 的受保护测试
 
-内置 `starter-tasks` 模板包含五个小型 bug 修复任务。其 command expectation 从 fixture 目录调用已安装的 `micro_eval.tools.verify_protected` 模块。该工具检查 `tests/` 的预期 digest，从只读临时副本运行测试，再次检查工作区中的测试。修改或新增测试文件会被拒绝；agent 应修复被测模块。
+内置 `starter-tasks` 模板包含五个小型 bug 修复任务。其 command expectation 从 fixture 目录调用已安装的 `micro_eval.tools.verify_protected` 模块。该工具检查 `tests/` 的预期 digest，从只读临时副本运行测试，再次检查工作区中的测试。修改或新增测试文件会被拒绝；agent 应修复被测模块。每个任务还声明了 `file_scope` 期望（`tests/**` 只读、只允许改模块文件），模块以外的改动（包括 `tests/` 下的新文件）会在 evidence 中带具体路径报出。由于 `file_scope` 忽略 `__pycache__` 字节码，`verify_protected` 作为第二道检查继续保留。
 
 该 digest 检查不构成进程隔离。被测模块与测试共享一个 Python 进程，恶意导入时代码仍可能干扰测试运行器或其可访问的文件。通过仅表示受保护测试在 digest 检查时未变化且测试通过；评测对抗性 agent 时，应检查工作区证据并使用合适的沙箱。
 

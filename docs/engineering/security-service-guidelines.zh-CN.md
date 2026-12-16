@@ -76,8 +76,8 @@ related:
 4. Host header allowlist：拒绝非 allowlist 的 Host header（防 DNS rebinding）。
 
 ### Enqueue 配置覆盖
-v0.4 的 `POST /api/workspaces/[id]/runs/enqueue` 不接受 `config_overrides`；
-请求体包含该字段时返回 `400 Bad Request`，不能静默忽略。受支持的浏览器请求字段只有可选的
+v0.4 的 `POST /api/workspaces/[id]/runs/enqueue` 不接受 `config_overrides`、`overrides` 或任何其他未知字段；
+请求体包含这些字段时返回 `400 Bad Request`，不能静默忽略。受支持的浏览器请求字段只有可选的
 `expected_plan_digest`，运行计划由服务端从 workspace 配置构造。成员不能通过
 enqueue 请求覆盖 `agent.command`、`workspace`、`output_dir` 或 `project_root`。
 

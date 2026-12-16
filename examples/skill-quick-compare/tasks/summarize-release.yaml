@@ -1,0 +1,30 @@
+id: summarize-release
+name: Summarize the mounted release-notes skill
+description: >
+  Offline task for the skill-quick-compare example: the deterministic echo
+  harness reports the mounted skill files, proving each column received its
+  own subject version.
+input_payload: |
+  Report the skill mounted under .claude/skills/ and echo its marker line.
+
+  Keyword: release-notes
+
+  Constraints:
+  - Read-only: this task does not modify the workspace.
+expectations:
+  # Both versions print "MARKER: release-notes-v…"; a column whose subject
+  # failed to mount prints no marker at all and fails this check.
+  - type: contains
+    stream: stdout
+    value: "MARKER: release-notes-v"
+workspace:
+  # Copy workspace/ (the echo harness script) into every cell so the agent
+  # command can run it relative to the cell workspace.
+  type: files
+  files:
+    - workspace
+rubric: |
+  The echo harness must list the mounted skill files and print the version
+  marker of its column's subject (v1 for column a, v2 for column b).
+business_impact_tier: 3
+tags: [example, skill-quick-compare, subject-mount, offline]
