@@ -2,6 +2,14 @@
 
 All notable changes to `micro-eval` are documented here.
 
+## 0.6.2 - 2026-12-16
+
+A maintenance release that makes the public CI pass again. The product, schemas, stored projects and results are unchanged from 0.6.1.
+
+### Fixed
+
+- The UI test job now installs uv and the Python dependencies, which the route tests need to run the real CLI, and the quick compare form tests wait for the subject listing to load instead of acting on a form that is still loading.
+
 ## 0.6.1 - 2026-12-16
 
 A fix release for problems found in the public CI of 0.6.0. Projects, schemas and results are unchanged.

@@ -76,6 +76,13 @@ function quickCompareResponse(status: number, body: Record<string, unknown>): Re
   } as unknown as Response;
 }
 
+/** The selectors render disabled before the listing arrives; wait until it has loaded. */
+async function waitForListing(): Promise<HTMLSelectElement> {
+  const select = (await screen.findByLabelText("Subject for side A")) as HTMLSelectElement;
+  await waitFor(() => expect(select.disabled).toBe(false));
+  return select;
+}
+
 async function selectSide(label: string, optionValue: string): Promise<void> {
   fireEvent.change(screen.getByLabelText(label), { target: { value: optionValue } });
 }
@@ -106,7 +113,7 @@ describe("QuickCompareForm", () => {
 
   it("renders options grouped by alias once the listing loads", async () => {
     render(<QuickCompareForm />);
-    const select = await screen.findByLabelText("Subject for side A");
+    const select = await waitForListing();
     const options = Array.from(select.querySelectorAll("option")).map((o) => o.value);
     expect(options).toContain("__none__");
     expect(options).toContain("team:alpha");
@@ -146,14 +153,15 @@ describe("QuickCompareForm", () => {
 
   it("disables the play button with the shared both-none reason", async () => {
     render(<QuickCompareForm />);
-    const play = await screen.findByRole("button", { name: "Run quick compare" });
+    await waitForListing();
+    const play = screen.getByRole("button", { name: "Run quick compare" });
     expect((play as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(BOTH_NONE_MESSAGE)).toBeTruthy();
   });
 
   it("enables the play button once one side and a prompt are set, and warns on same subject", async () => {
     render(<QuickCompareForm />);
-    await screen.findByLabelText("Subject for side A");
+    await waitForListing();
     await selectSide("Subject for side A", "team:alpha");
     const play = screen.getByRole("button", { name: "Run quick compare" });
     expect((play as HTMLButtonElement).disabled).toBe(true); // prompt still blank
@@ -169,7 +177,7 @@ describe("QuickCompareForm", () => {
   it("prompts for the member name inline and submits right after saving", async () => {
     window.localStorage.removeItem(MEMBER_NAME_KEY);
     render(<QuickCompareForm />);
-    await screen.findByLabelText("Subject for side A");
+    await waitForListing();
     await selectSide("Subject for side B", "team:beta");
     fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "hello" } });
     fetchMock().mockImplementation(async (url: string) => {
@@ -196,7 +204,7 @@ describe("QuickCompareForm", () => {
 
   it("sends exactly the browser inputs and navigates to the job page with ?then=compare on 201", async () => {
     render(<QuickCompareForm />);
-    await screen.findByLabelText("Subject for side A");
+    await waitForListing();
     await selectSide("Subject for side B", "team:beta");
     fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "compare this" } });
 
@@ -229,7 +237,7 @@ describe("QuickCompareForm", () => {
 
   it("omits repetitions while the Run 3 times switch is unchecked (GRO-1066, R13)", async () => {
     render(<QuickCompareForm />);
-    await screen.findByLabelText("Subject for side A");
+    await waitForListing();
     await selectSide("Subject for side B", "team:beta");
     fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "x" } });
     fetchMock().mockImplementation(async (url: string) => {
@@ -252,7 +260,7 @@ describe("QuickCompareForm", () => {
 
   it("sends repetitions: 3 when the Run 3 times switch is checked (GRO-1066, R13)", async () => {
     render(<QuickCompareForm />);
-    await screen.findByLabelText("Subject for side A");
+    await waitForListing();
     await selectSide("Subject for side B", "team:beta");
     fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "x" } });
     fetchMock().mockImplementation(async (url: string) => {
@@ -276,7 +284,7 @@ describe("QuickCompareForm", () => {
 
   it("shows the server message on a 400 refusal", async () => {
     render(<QuickCompareForm />);
-    await screen.findByLabelText("Subject for side A");
+    await waitForListing();
     await selectSide("Subject for side B", "team:beta");
     fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "x" } });
     fetchMock().mockImplementation(async (url: string) => {
@@ -291,7 +299,7 @@ describe("QuickCompareForm", () => {
 
   it("shows the kept workspace link on a 429 queue-full refusal", async () => {
     render(<QuickCompareForm />);
-    await screen.findByLabelText("Subject for side A");
+    await waitForListing();
     await selectSide("Subject for side B", "team:beta");
     fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "x" } });
     fetchMock().mockImplementation(async (url: string) => {
@@ -308,7 +316,7 @@ describe("QuickCompareForm", () => {
   it("does not fire a second request while submitting", async () => {
     const gate: { resolve: (() => void) | null } = { resolve: null };
     render(<QuickCompareForm />);
-    await screen.findByLabelText("Subject for side A");
+    await waitForListing();
     await selectSide("Subject for side B", "team:beta");
     fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "x" } });
     fetchMock().mockImplementation(async (url: string) => {
@@ -346,7 +354,7 @@ describe("QuickCompareForm", () => {
     ) as unknown as typeof fetch;
 
     render(<QuickCompareForm />);
-    await screen.findByLabelText("Subject for side A");
+    await waitForListing();
     const select = screen.getByLabelText("Subject for side A");
     const optionValues = Array.from(select.querySelectorAll("option")).map((o) => o.value);
     expect(optionValues).not.toContain("claude-user:alpha");
@@ -366,7 +374,7 @@ describe("QuickCompareForm", () => {
     ) as unknown as typeof fetch;
 
     render(<QuickCompareForm />);
-    await screen.findByLabelText("Subject for side A");
+    await waitForListing();
     fireEvent.click(screen.getByText("Skipped subjects"));
     expect(screen.getByText("Some skipped subjects are not shown.")).toBeTruthy();
     expect(screen.getByText("Subject list is incomplete.")).toBeTruthy();
@@ -375,7 +383,7 @@ describe("QuickCompareForm", () => {
   it("disables the play button while a refresh is in flight (review 5)", async () => {
     const gate: { resolve: (() => void) | null } = { resolve: null };
     render(<QuickCompareForm />);
-    await screen.findByLabelText("Subject for side A");
+    await waitForListing();
     await selectSide("Subject for side B", "team:beta");
     fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "x" } });
     const play = screen.getByRole("button", { name: "Run quick compare" });
@@ -411,7 +419,7 @@ describe("QuickCompareForm", () => {
     // state; this form must read the stored name live at submit time.
     window.localStorage.setItem(MEMBER_NAME_KEY, "Alice");
     render(<QuickCompareForm />);
-    await screen.findByLabelText("Subject for side A");
+    await waitForListing();
     await selectSide("Subject for side B", "team:beta");
     fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "hi" } });
     fetchMock().mockImplementation(async (url: string) => {
@@ -438,7 +446,7 @@ describe("QuickCompareForm", () => {
     window.localStorage.removeItem(MEMBER_NAME_KEY);
     const gate: { hold: boolean; resolve: (() => void) | null } = { hold: false, resolve: null };
     render(<QuickCompareForm />);
-    await screen.findByLabelText("Subject for side A");
+    await waitForListing();
     await selectSide("Subject for side B", "team:beta");
     fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "x" } });
     const quickCalls: unknown[][] = [];
@@ -495,7 +503,7 @@ describe("QuickCompareForm", () => {
 
   it("resets a selection that disappears after a refresh", async () => {
     render(<QuickCompareForm />);
-    await screen.findByLabelText("Subject for side A");
+    await waitForListing();
     await selectSide("Subject for side A", "team:alpha");
     expect((screen.getByLabelText("Subject for side A") as HTMLSelectElement).value).toBe("team:alpha");
 
@@ -523,7 +531,7 @@ describe("QuickCompareForm", () => {
     // (still valid) id. Select a new id mid-refresh and assert it survives.
     const gate: { resolve: (() => void) | null } = { resolve: null };
     render(<QuickCompareForm />);
-    await screen.findByLabelText("Subject for side A");
+    await waitForListing();
     await selectSide("Subject for side A", "team:alpha");
 
     fetchMock().mockImplementation(async (url: string) => {
@@ -574,7 +582,7 @@ describe("QuickCompareForm", () => {
     async function ready(maxTools: string, sandboxAvailable = true) {
       installFetch(maxTools, sandboxAvailable);
       render(<QuickCompareForm />);
-      await screen.findByLabelText("Subject for side A");
+      await waitForListing();
       // The limits answer arrives after the listing.
       await waitFor(() => expect(screen.queryByTestId("limits-unavailable")).toBeNull());
       fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "hi" } });
