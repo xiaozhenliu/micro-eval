@@ -17,6 +17,7 @@ Verifies:
 
 from __future__ import annotations
 
+import os
 import platform
 import shutil
 import subprocess
@@ -36,6 +37,7 @@ from micro_eval.engine.providers.os_policy import (
     SeatbeltProvider,
     _build_bwrap_argv,
     _build_seatbelt_profile,
+    _executable_read_roots,
 )
 from micro_eval.engine.providers.git_worktree import WorkspaceProviderError
 from micro_eval.engine.workspace import WorkspaceManager
@@ -346,6 +348,81 @@ class TestBuildBwrapArgv:
     def test_network_full_no_unshare_net(self, tmp_path: Path) -> None:
         argv = _build_bwrap_argv(tmp_path, "full", ["echo"])
         assert "--unshare-net" not in argv
+
+
+class TestExecutableReadRoots:
+    """GRO-1544: which host paths Bubblewrap exposes so the agent executable starts."""
+
+    @staticmethod
+    def _tool(directory: Path, name: str = "agent") -> Path:
+        directory.mkdir(parents=True, exist_ok=True)
+        tool = directory / name
+        tool.write_text("#!/bin/sh\n", encoding="utf-8")
+        tool.chmod(0o755)
+        return tool
+
+    def test_install_prefix_is_exposed(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        home = tmp_path / "home"
+        monkeypatch.setenv("HOME", str(home))
+        prefix = home / ".nvm" / "versions" / "node" / "v22"
+        self._tool(prefix / "bin")
+        assert _executable_read_roots("agent", {"PATH": str(prefix / "bin")}, tmp_path) == (prefix,)
+
+    def test_bin_directly_in_home_never_exposes_home(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        home = tmp_path / "home"
+        monkeypatch.setenv("HOME", str(home))
+        self._tool(home / "bin")
+        assert _executable_read_roots("agent", {"PATH": str(home / "bin")}, tmp_path) == (home / "bin",)
+
+    def test_file_in_home_exposes_only_the_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        home = tmp_path / "home"
+        monkeypatch.setenv("HOME", str(home))
+        tool = self._tool(home)
+        assert _executable_read_roots("agent", {"PATH": str(home)}, tmp_path) == (tool,)
+
+    def test_symlink_target_install_is_exposed_too(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        home = tmp_path / "home"
+        monkeypatch.setenv("HOME", str(home))
+        target = self._tool(tmp_path / "opt" / "agent-1.0" / "bin")
+        link_dir = home / ".local" / "bin"
+        link_dir.mkdir(parents=True)
+        (link_dir / "agent").symlink_to(target)
+        roots = _executable_read_roots("agent", {"PATH": str(link_dir)}, tmp_path)
+        assert roots == (home / ".local", (tmp_path / "opt" / "agent-1.0").resolve())
+
+    def test_relative_and_empty_path_entries_resolve_in_cell_cwd(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # The host cwd holds a same-named tool the cell never runs; the cell cwd is already mounted.
+        controller, cell, later = tmp_path / "controller", tmp_path / "cell", tmp_path / "opt" / "agent"
+        self._tool(controller / "bin")
+        self._tool(controller)
+        self._tool(later / "bin")
+        cell.mkdir()
+        monkeypatch.chdir(controller)
+        sep = os.pathsep
+        # Missing in the cell cwd: the cell falls through to the absolute install.
+        assert _executable_read_roots("agent", {"PATH": f"bin{sep}{later / 'bin'}"}, cell) == (later,)
+        assert _executable_read_roots("agent", {"PATH": f"{sep}{later / 'bin'}"}, cell) == (later,)
+        # Present in the cell cwd: a relative or empty entry wins and adds nothing.
+        self._tool(cell / "bin")
+        self._tool(cell)
+        assert _executable_read_roots("agent", {"PATH": f"bin{sep}{later / 'bin'}"}, cell) == ()
+        assert _executable_read_roots("agent", {"PATH": f"{sep}{later / 'bin'}"}, cell) == ()
+        assert _executable_read_roots("bin/agent", {"PATH": str(later / "bin")}, cell) == ()
+
+    def test_unresolvable_executable_adds_nothing(self, tmp_path: Path) -> None:
+        assert _executable_read_roots("no-such-agent", {"PATH": str(tmp_path)}, tmp_path) == ()
+
+    def test_extra_read_roots_are_read_only_and_before_writable_binds(self, tmp_path: Path) -> None:
+        extra = tmp_path / "tools"
+        extra.mkdir()
+        argv = _build_bwrap_argv(tmp_path / "ws", "none", ["agent"], extra_read_paths=(extra, Path("/usr/local")))
+        ro_binds = [argv[i + 1] for i, a in enumerate(argv) if a == "--ro-bind"]
+        assert str(extra) in ro_binds
+        assert "/usr/local" not in ro_binds  # already covered by the /usr runtime root
+        assert argv.index(str(extra)) < argv.index("--bind")
+        assert ["--bind", str(extra), str(extra)] not in [argv[i:i + 3] for i in range(len(argv))]
 
 
 class TestSeatbeltProviderToolAvailability:

@@ -2,7 +2,14 @@
 
 All notable changes to `micro-eval` are documented here.
 
-## Unreleased
+## 0.6.1 - 2026-12-16
+
+A fix release for problems found in the public CI of 0.6.0. Projects, schemas and results are unchanged.
+
+### Fixed
+
+- On Linux, `os_policy` cells whose agent CLI is installed outside the system directories (for example Codex or Claude Code under nvm, an npm global prefix or `~/.local`) no longer fail with `bwrap: execvp ...: No such file or directory`. Bubblewrap now mounts the executable's install directory read-only; it never mounts your home directory or `/` this way, and write and network restrictions are unchanged.
+- The UI lock file entry for `napi-postinstall` names the version of its tarball again, so `npm ci` accepts the lock file.
 
 ## 0.6.0 - 2026-12-16
 

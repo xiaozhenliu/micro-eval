@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             provider: seatbelt
           - os: ubuntu-22.04
             provider: bubblewrap
@@ -39,6 +39,7 @@ jobs:
       - name: Run real cell isolation probes (unavailable provider fails)
         run: >-
           uv run pytest tests/e2e/test_os_policy_cell_execution.py
+          tests/e2e/test_codex_subjects.py::test_codex_cell_runs_under_os_policy_with_writable_isolated_homes
           -q -rA --timeout=60 --junitxml=os-policy-results.xml -o junit_logging=all
       - name: Preserve execution counts and provider evidence
         if: always()

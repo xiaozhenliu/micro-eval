@@ -779,6 +779,6 @@ Every `subjects` entry has exactly six fields (`id` is `<alias>:<relative_path>`
     "queued": 2,
     "running": 1
   },
-  "ui_version": "0.6.0"
+  "ui_version": "0.6.1"
 }
 ```

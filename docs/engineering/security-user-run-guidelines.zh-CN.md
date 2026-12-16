@@ -64,7 +64,7 @@ related:
   - `network_policy=full` 允许网络访问；`none` 在 Seatbelt 中拒绝网络操作，在 Bubblewrap 中使用独立网络命名空间。
   - `network_policy=allowlist` 会被拒绝。当前没有明确的允许规则，不能将其理解为 localhost 放行、`none` 或域名过滤。
   - 宿主写入仅限当前 workspace 和独立的输出 staging 目录。不得允许写入 run 元数据目录或其他 cell 工作区。狭窄的设备例外和私有运行时挂载不代表宿主数据写入授权。
-  - Seatbelt 允许广泛宿主读取。Bubblewrap 暴露只读的系统、运行时和项目根目录，以便启动配置的二进制程序。两者都不构成可读宿主文件的保密边界。
+  - Seatbelt 允许广泛宿主读取。Bubblewrap 暴露只读的系统、运行时和项目根目录，以便启动配置的二进制程序；另外只读暴露每条命令的可执行文件在 cell `PATH` 上所在的安装根目录（bin 目录的上一级；若为 HOME、`/` 或其上级则不暴露，改为暴露 bin 目录或文件本身）。两者都不构成可读宿主文件的保密边界。
   - 选择前没有可用 OS provider 时，`WorkspaceManager` 降级为 `logical` 并记录 caveat。一旦选定 provider，策略、包装器启动或命令失败都会使 cell 失败，不得在沙箱外重试。
 - **远程 provider**：E2B（`vm`）和 Modal（`container`）为每个 cell 创建一个沙箱，供 setup、单轮 agent 和 command validator 复用。输入输出使用 provider 管理的有界传输，检查相对路径并拒绝链接和特殊文件。需要 SDK 与 provider 凭据，不得回退本机。
   - `full` 和 `none` 在沙箱创建时生效，默认 `none`。请求策略与实际生效策略分别记录。明确规则实现前拒绝 `allowlist`。

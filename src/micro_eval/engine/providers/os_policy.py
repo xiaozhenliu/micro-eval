@@ -191,15 +191,21 @@ class _OsPolicyProvider:
             request = replace(request, env={
                 **(request.env or {}), **{key: tmp for key in _PROFILE_TMP_ENV_KEYS[profile]},
             })
+        extra_read = _executable_read_roots(request.argv[0], request.env, cwd)
+        recorded = handle.metadata.get("filesystem_read_boundary")
+        if extra_read and self.name == "bubblewrap" and recorded is not None:
+            handle.metadata["filesystem_read_boundary"] = json.dumps(
+                sorted({*json.loads(recorded), *(str(path) for path in extra_read)}),
+            )
         argv = self._wrap(
             handle.workspace_path, policy, request.argv, output_path, cwd=cwd, extra_write=extra,
-            extra_rules=_PROFILE_SEATBELT_RULES.get(profile or "", ""),
+            extra_rules=_PROFILE_SEATBELT_RULES.get(profile or "", ""), extra_read=extra_read,
         )
         return await run_process(replace(request, argv=argv, cwd=cwd))
 
     def _wrap(
         self, workspace: Path, policy: str, argv: list[str], output: Path | None, *, cwd: Path,
-        extra_write: tuple[Path, ...] = (), extra_rules: str = "",
+        extra_write: tuple[Path, ...] = (), extra_rules: str = "", extra_read: tuple[Path, ...] = (),
     ) -> list[str]:
         raise NotImplementedError
 
@@ -244,6 +250,7 @@ class SeatbeltProvider(_OsPolicyProvider):
     def _wrap(
         self, workspace: Path, policy: str, argv: list[str], output: Path | None, *, cwd: Path,
         extra_write: tuple[Path, ...] = (), extra_rules: str = "",
+        extra_read: tuple[Path, ...] = (),
     ) -> list[str]:
         profile = _build_seatbelt_profile(
             workspace, policy, output, extra_write_paths=extra_write, extra_rules=extra_rules,
@@ -261,11 +268,12 @@ class BubblewrapProvider(_OsPolicyProvider):
     def _wrap(
         self, workspace: Path, policy: str, argv: list[str], output: Path | None, *, cwd: Path,
         extra_write: tuple[Path, ...] = (), extra_rules: str = "",
+        extra_read: tuple[Path, ...] = (),
     ) -> list[str]:
         # Seatbelt-only rules; bubblewrap has no equivalent and needs none.
         return _build_bwrap_argv(
             workspace, policy, argv, output, project_root=self._project_root, cwd=cwd,
-            extra_write_paths=extra_write,
+            extra_write_paths=extra_write, extra_read_paths=extra_read,
         )
 
 
@@ -347,10 +355,54 @@ def _runtime_roots(project_root: Path | None) -> list[Path]:
     return sorted({path.absolute() for path in candidates if path.exists()}, key=lambda p: (len(p.parts), str(p)))
 
 
+def _executable_read_roots(executable: str, env: dict[str, str] | None, cwd: Path) -> tuple[Path, ...]:
+    """Read-only install roots that let ``executable`` start under Bubblewrap.
+
+    A CLI installed under nvm, npm-global, ~/.local or linuxbrew keeps its
+    interpreter and package files beside its bin directory, so the install
+    prefix (the bin directory's parent) is exposed read-only. HOME, / and
+    their ancestors are never exposed this way: the bin directory, or else
+    the file itself, is used instead. The symlink target gets the same rule.
+    A relative command or a hit through a relative or empty PATH entry adds
+    nothing: it lives under the cell cwd, which is already mounted.
+    shortcut: a shebang interpreter outside these roots is not followed; add
+    that when a real CLI needs it.
+    """
+    if os.sep in executable:
+        # A relative command lives under the cell cwd, which is already mounted.
+        found = shutil.which(executable) if os.path.isabs(executable) else None
+    else:
+        search = (os.environ if env is None else env).get("PATH") or os.defpath
+        found = None
+        for entry in search.split(os.pathsep):
+            # Mirror the cell's lookup: relative and empty entries mean its cwd, not the host cwd.
+            hit = shutil.which(executable, path=str(cwd / entry) if entry else str(cwd))
+            if hit is not None:
+                if not os.path.isabs(entry):
+                    return ()  # found under the already-mounted cell cwd
+                found = hit
+                break
+    if found is None:
+        return ()
+    home = Path.home().resolve()
+    too_broad = {home, *home.parents}
+    roots: list[Path] = []
+    exe = Path(found).absolute()
+    for candidate in (exe, exe.resolve()):
+        root = next(
+            (path for path in (candidate.parent.parent, candidate.parent, candidate)
+             if path.resolve() not in too_broad),
+            None,
+        )
+        if root is not None and root not in roots:
+            roots.append(root)
+    return tuple(roots)
+
+
 def _build_bwrap_argv(
     workspace_path: Path, network_policy: str, inner_argv: list[str],
     output_path: Path | None = None, *, project_root: Path | None = None, cwd: Path | None = None,
-    extra_write_paths: tuple[Path, ...] = (),
+    extra_write_paths: tuple[Path, ...] = (), extra_read_paths: tuple[Path, ...] = (),
 ) -> list[str]:
     """Mount runtime read-only before the two narrowly writable cell paths."""
     policy = _network_policy(network_policy)
@@ -359,8 +411,12 @@ def _build_bwrap_argv(
     argv = ["bwrap", "--die-with-parent", "--unshare-pid"]
     # Anonymous /tmp is private to this invocation, never the host's /tmp.
     argv.extend(["--tmpfs", "/tmp"])
-    for path in _runtime_roots(project_root):
+    runtime = _runtime_roots(project_root)
+    for path in runtime:
         argv.extend(["--ro-bind", str(path), str(path)])
+    for path in extra_read_paths:
+        if not any(path.is_relative_to(root) for root in runtime):
+            argv.extend(["--ro-bind", str(path), str(path)])
     argv.extend(["--proc", "/proc", "--dev", "/dev"])
     for path in [workspace_path, *([output_path] if output_path is not None else []), *extra_write_paths]:
         argv.extend(["--bind", str(path), str(path)])

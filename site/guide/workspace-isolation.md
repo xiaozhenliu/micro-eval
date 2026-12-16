@@ -97,6 +97,8 @@ Runs setup, the single-turn agent, and command validators through the same Seatb
 
 On Linux, Bubblewrap preserves the interpreter entry point of a virtual environment backed by uv-managed Python, including stable aliases that resolve to an already allowed runtime root. These compatibility mounts are read-only, so the virtual environment can load its installed packages without changing the filesystem write or network policy.
 
+Agent CLIs installed outside the system directories (for example under nvm, an npm global prefix, `~/.local`, or Homebrew on Linux) can also start: Bubblewrap mounts the install directory of the command's executable read-only, taking the parent of the `bin` directory where it is found on the cell's `PATH`. Your home directory and `/` are never mounted this way; in that case only the `bin` directory, or the executable file itself, is mounted.
+
 ```yaml
 workspace:
   type: git_repo

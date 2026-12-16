@@ -4,16 +4,16 @@
 
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
-[![Version: 0.6.0](https://img.shields.io/badge/version-0.6.0-6f42c1)](VERSION)
+[![Version: 0.6.1](https://img.shields.io/badge/version-0.6.1-6f42c1)](VERSION)
 [![Local-first](https://img.shields.io/badge/evaluation-local--first-2ea44f)](docs/engineering/security-guidelines.md)
 
-Current version: `0.6.0`
+Current version: `0.6.1`
 
 **A local-first Agent / Skill evaluation assistant for small AI teams that need evidence, not vibes.**
 
 `micro-eval` turns “the candidate feels better” into a reproducible comparison: the same tasks, the same starting point, the same evidence chain, and a guarded decision about where a baseline or candidate is stronger, weaker, inconclusive, or not comparable.
 
-Version **0.6.0** builds each comparison column from its parts (harness, model, subject, parameters, environment) in the browser form or in `eval.yaml`. Decisions name the one dimension that differs between two columns and refuse to conclude when more than one differs unless declared. Claude Code, Codex and custom programs can each mount a skill, prompt or instructions file per column; Claude Code cost is reported with its coverage and a budget stops scheduling; reviewers can tag failures, and cross-run drift names the changed dimension. Older projects still open, run and save unchanged.
+Version **0.6.0** builds each comparison column from its parts (harness, model, subject, parameters, environment) in the browser form or in `eval.yaml`. Decisions name the one dimension that differs between two columns and refuse to conclude when more than one differs unless declared. Claude Code, Codex and custom programs can each mount a skill, prompt or instructions file per column; Claude Code cost is reported with its coverage and a budget stops scheduling; reviewers can tag failures, and cross-run drift names the changed dimension. Older projects still open, run and save unchanged. Version **0.6.1** fixes Linux `os_policy` cells whose agent CLI is installed outside the system directories.
 
 Version **0.5.1** fixes Linux Bubblewrap startup for uv-managed Python virtual environments while preserving the existing write and network restrictions.
 

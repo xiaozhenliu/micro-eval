@@ -777,6 +777,6 @@ workspace 不存在、job 不存在或属于其他 workspace 时返回 `404`。w
     "queued": 2,
     "running": 1
   },
-  "ui_version": "0.6.0"
+  "ui_version": "0.6.1"
 }
 ```

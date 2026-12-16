@@ -320,11 +320,9 @@ def test_default_login_location_is_home_dot_codex(tmp_path: Path) -> None:
     assert _seen(project, record, "none")["has_auth"] is True
 
 
-def test_codex_cell_runs_under_os_policy_with_writable_isolated_homes(tmp_path: Path) -> None:
-    from micro_eval.engine.providers.os_policy import local_os_policy_sandbox
-
-    if local_os_policy_sandbox() is None:
-        pytest.skip("no OS sandbox on this host")
+def test_codex_cell_runs_under_os_policy_with_writable_isolated_homes(tmp_path: Path, os_provider: str) -> None:
+    # The fake codex lives outside the sandbox runtime roots, so Bubblewrap
+    # must expose its install directory for the cell to start (GRO-1544).
     bin_dir = _fake(tmp_path)
     operator = _operator(tmp_path)
     project = _project(tmp_path, isolation="os_policy")

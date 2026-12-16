@@ -97,6 +97,8 @@ setup、单轮 agent 和 command validator 通过同一个 Seatbelt 或 Bubblewr
 
 在 Linux 上，Bubblewrap 保留 uv-managed Python 虚拟环境的解释器启动入口，包括解析到已允许运行时根目录的稳定别名。这些兼容挂载为只读，使虚拟环境能够加载已安装的包，不改变文件系统写入或网络策略。
 
+安装在系统目录之外的 agent CLI（例如 nvm、npm 全局前缀、`~/.local` 或 Linux 上的 Homebrew）也能启动：Bubblewrap 会以只读方式挂载命令可执行文件的安装目录，即它在 cell `PATH` 上所在 `bin` 目录的上一级。家目录和 `/` 不会以这种方式挂载；遇到这种情况只挂载 `bin` 目录或可执行文件本身。
+
 ```yaml
 workspace:
   type: git_repo
